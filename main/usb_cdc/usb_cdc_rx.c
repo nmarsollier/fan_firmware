@@ -38,7 +38,8 @@ void usb_cdc_set_rx_callback(usb_cdc_rx_fn cb, void *arg) {
 }
 
 /* Drain the CDC RX FIFO until empty and forward every chunk to the registered
- * callback.  Returns once the FIFO is empty so the task can go back to sleep. */
+ * callback.  Breaks early when a connection change arrives mid-drain so the
+ * session boundary is applied before any further bytes (A18.2). */
 static void usb_cdc_drain(void) {
     size_t received = 0;
 
@@ -47,6 +48,9 @@ static void usb_cdc_drain(void) {
         if (s_rx_fn != NULL) {
             s_rx_fn(s_rx_buf, received, s_rx_arg);
         }
+        if (usb_cdc_conn_pending()) {
+            break;
+        }
     }
 }
 
@@ -54,17 +58,36 @@ static void usb_cdc_rx_task(void *arg) {
     (void) arg;
 
     while (true) {
+        /* If a TinyUSB teardown has been requested, stop touching TinyUSB and
+         * spin here until the reboot (F47). */
+        if (usb_cdc_rx_should_quiesce()) {
+            vTaskDelay(pdMS_TO_TICKS(1));
+            continue;
+        }
+
         if (xSemaphoreTake(usb_cdc_rx_sem, portMAX_DELAY) == pdTRUE) {
-            usb_cdc_drain();
+            /* A quiesce request may have arrived while we were blocked. */
+            if (usb_cdc_rx_should_quiesce()) {
+                continue;
+            }
+            /* Process any pending connection change, then drain; repeat if a
+             * change arrived mid-drain so a new session's bytes are never parsed
+             * against stale authorization (A18.1/A18.2). */
+            do {
+                usb_cdc_process_conn();
+                usb_cdc_drain();
+            } while (usb_cdc_conn_pending());
         }
     }
 }
 
-void usb_cdc_rx_task_start(void) {
+bool usb_cdc_rx_task_start(void) {
     if (xTaskCreatePinnedToCore(usb_cdc_rx_task, "usb_cdc_rx",
                                 USB_CDC_RX_TASK_STACK_BYTES, NULL,
                                 USB_CDC_RX_TASK_PRIORITY, NULL,
                                 USB_CDC_RX_TASK_CORE) != pdPASS) {
         ESP_LOGE(TAG, "failed to create RX task");
+        return false;
     }
+    return true;
 }

@@ -1,127 +1,74 @@
-/* Proto — proto_state.c — STATE: coherent snapshots per target.
+/* Proto — proto_state.c — STATE: a coherent snapshot of the fan.
  *
- * Routed by `target`: device, fan, environment (mirror only), buttons.
+ * The fan and sensor snapshots are each read under their own lock, so the
+ * report is internally consistent (A03/A09).  The mirror temperature is
+ * reported with a validity flag; when no reading is available the value is the
+ * placeholder 0.00, never a fabricated valid zero.
  */
 #include "proto_internal.h"
 
 #include <string.h>
 
 #include "esp_system.h"
+#include "esp_timer.h"
 
-#include "buttons.h"
 #include "ds18b20.h"
 
-static void get_session(const char *req, char *out, size_t cap) {
-    proto_json_get_string(req, "session", out, cap);
-}
-
-static const char *reset_reason_str(void) {
+/* Wire mapping for the boot reset reason (§7.3). */
+static int proto_reset_reason_wire(void) {
     switch (esp_reset_reason()) {
-        case ESP_RST_POWERON: return "power_on";
-        case ESP_RST_SW:      return "software";
-        case ESP_RST_PANIC:   return "panic";
-        case ESP_RST_BROWNOUT:return "brownout";
-        case ESP_RST_WDT:
-        case ESP_RST_INT_WDT:
-        case ESP_RST_TASK_WDT:return "watchdog";
-        case ESP_RST_USB:     return "usb";
-        default:              return "unknown";
+    case ESP_RST_POWERON:  return 0;
+    case ESP_RST_SW:       return 1;
+    case ESP_RST_PANIC:    return 2;
+    case ESP_RST_BROWNOUT: return 3;
+    case ESP_RST_WDT:
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT: return 4;
+    case ESP_RST_USB:      return 5;
+    default:               return 6;
     }
 }
 
-/* ── state / device ────────────────────────────────────────── */
-
-static void state_device(char *out, size_t cap, uint32_t id, const char *session) {
-    size_t len = 0;
-    out[0] = '\0';
-    proto_env_begin(out, cap, &len, "state", id, session, true);
-    proto_buf_append(out, cap, &len,
-        ",\"data\":{\"health\":\"ok\","
-        "\"fan_mode\":\"%s\",\"reset_reason\":\"%s\",\"faults\":[]}}",
-        fan_mode_to_string(fan_get_mode()),
-        reset_reason_str());
-}
-
-/* ── state / fan ───────────────────────────────────────────── */
-
-static void state_fan(char *out, size_t cap, uint32_t id, const char *session) {
-    const char *mode = fan_mode_to_string(fan_get_mode());
-    bool power = fan_get_power();
-    int speed = fan_get_effective_speed();
-    int manual = fan_get_manual_speed();
-    int rpm = fan_get_rpm();
-
-    size_t len = 0;
-    out[0] = '\0';
-    proto_env_begin(out, cap, &len, "state", id, session, true);
-    proto_buf_append(out, cap, &len,
-        ",\"data\":{\"error\":null,\"mode\":\"%s\",\"power\":%s,\"speed\":%d,"
-        "\"manual_speed\":%d,\"rpm\":",
-        mode, power ? "true" : "false", speed, manual);
-    if (rpm >= 0) {
-        proto_buf_append(out, cap, &len, "%d}}", rpm);
-    } else {
-        proto_buf_append(out, cap, &len, "null}}");
-    }
-}
-
-/* ── state / environment (mirror only) ─────────────────────── */
-
-static void state_environment(char *out, size_t cap, uint32_t id, const char *session) {
-    bool mirror_valid = ds18b20_reading_valid();
-
-    size_t len = 0;
-    out[0] = '\0';
-    proto_env_begin(out, cap, &len, "state", id, session, true);
-
-    if (!mirror_valid) {
-        proto_buf_append(out, cap, &len,
-            ",\"data\":{\"error\":\"SENSOR_ABSENT\",\"ambient_c\":null,"
-            "\"humidity_pct\":null,\"mirror_c\":null,\"dew_point_c\":null,"
-            "\"mirror_ambient_delta_c\":null,\"mirror_dew_margin_c\":null}}");
+void proto_handle_state(uint32_t id, const proto_csv_field_t *fields, int n) {
+    (void) fields;
+    if (n != 2) {
+        proto_send_result(PROTO_CMD_STATE, id, PROTO_RESULT_INVALID_REQUEST);
         return;
     }
 
-    proto_buf_append(out, cap, &len,
-        ",\"data\":{\"error\":null,\"ambient_c\":null,\"humidity_pct\":null,"
-        "\"mirror_c\":%.2f,\"dew_point_c\":null,"
-        "\"mirror_ambient_delta_c\":null,\"mirror_dew_margin_c\":null}}",
-        ds18b20_get_temperature_c());
-}
+    FanState fan;
+    fan_get_state(&fan);
 
-/* ── state / buttons ───────────────────────────────────────── */
-
-static void state_buttons(char *out, size_t cap, uint32_t id, const char *session) {
-    size_t len = 0;
-    out[0] = '\0';
-    proto_env_begin(out, cap, &len, "state", id, session, true);
-    proto_buf_append(out, cap, &len,
-        ",\"data\":{\"fan_mode_pressed\":%s,"
-        "\"local_focus_active\":false,\"led_state\":\"ready\","
-        "\"last_input_change_ms\":0}}",
-        buttons_fan_mode_pressed() ? "true" : "false");
-}
-
-/* ── dispatcher ────────────────────────────────────────────── */
-
-void proto_handle_state(const char *req, uint32_t id, char *out, size_t cap) {
-    char target[PROTO_MAX_TARGET_LEN] = {0};
-    char session[PROTO_MAX_SESSION_LEN] = {0};
-    proto_json_get_string(req, "target", target, sizeof(target));
-    get_session(req, session, sizeof(session));
-
-    if (strcmp(target, "device") == 0) {
-        state_device(out, cap, id, session);
-    } else if (strcmp(target, "fan") == 0) {
-        state_fan(out, cap, id, session);
-    } else if (strcmp(target, "environment") == 0) {
-        state_environment(out, cap, id, session);
-    } else if (strcmp(target, "buttons") == 0) {
-        state_buttons(out, cap, id, session);
-    } else {
-        size_t len = 0;
-        out[0] = '\0';
-        proto_env_begin(out, cap, &len, "state", id, session, false);
-        proto_env_error(out, cap, &len, "INVALID_ARGUMENT", "unknown target");
+    /* A26/A26.2: never confirm a hardware state whose apply failed.  The pending
+     * failure is read from the same protected snapshot as the state (one mutex
+     * acquisition), so it cannot race a concurrent update.  The success arity is
+     * unchanged; the failure is the ordinary 3-field ERROR_STATE. */
+    if (fan.apply_failed) {
+        proto_send_result(PROTO_CMD_STATE, id, PROTO_RESULT_ERROR_STATE);
+        return;
     }
+
+    Ds18b20State sensor;
+    ds18b20_get_state(&sensor);
+
+    char buf[PROTO_RESPONSE_BUF_SIZE];
+    proto_csv_writer_t w;
+    proto_csv_writer_init(&w, buf, sizeof(buf));
+    proto_csv_writer_append(&w, "%u,%lu,%u", PROTO_CMD_STATE,
+                            (unsigned long) id, PROTO_RESULT_OK);
+
+    proto_csv_put_u32(&w, proto_boot_id());
+    proto_csv_put_enum(&w, proto_mode_wire(fan.mode));
+    proto_csv_put_bool(&w, fan.power);
+    proto_csv_put_u32(&w, (uint32_t) fan.speed);
+    proto_csv_put_u32(&w, (uint32_t) fan.manual_speed);
+    proto_csv_put_u32(&w, (uint32_t) fan.rpm);
+    proto_csv_put_bool(&w, sensor.valid);
+    proto_csv_put_f32(&w, sensor.valid ? sensor.temperature_c : 0.0f, 2);
+    proto_csv_put_bool(&w, sensor.present);
+    proto_csv_put_enum(&w, proto_reset_reason_wire());
+    proto_csv_put_u32(&w, proto_config_rev());
+    proto_csv_put_u64(&w, (uint64_t) (esp_timer_get_time() / 1000));
+
+    proto_send_writer(&w);
 }

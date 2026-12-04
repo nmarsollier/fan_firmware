@@ -1,4 +1,4 @@
-/* Proto — proto_init.c — wire the CDC receive stream to the frame parser. */
+/* Proto — proto_init.c — wire the CDC receive stream to the line parser. */
 #include "proto.h"
 #include "proto_internal.h"
 
@@ -12,11 +12,13 @@ static void proto_rx(const uint8_t *data, size_t len, void *arg) {
 static void proto_on_conn(bool connected, void *arg) {
     (void) arg;
     if (!connected) {
-        /* The client closed the serial port: drop idempotency state so a
-         * restarted client's id numbering cannot collide with ours. */
+        /* The client closed the serial port: drop idempotency and handshake
+         * state so a restarted client's id numbering cannot collide with ours.
+         * The pending-action state is deliberately not cleared here — an armed
+         * deferred action survives a disconnect (see proto_action.c). */
         proto_session_reset();
     } else {
-        /* Host reconnected: drop any half-received frame so it cannot be
+        /* Host reconnected: drop any half-received line so it cannot be
          * completed by bytes belonging to the new session. */
         proto_frame_reset();
     }

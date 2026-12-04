@@ -8,85 +8,135 @@
 
 #include "fan.h"
 
-/* ── Protocol identity ────────────────────────────────────── */
+#include "proto_csv.h"
+#include "proto_line.h"
 
-#define PROTO_VERSION       2
-#define PROTO_SCHEMA        "fan"
-#define PROTO_ROLE          "accessories"
+/* Firmware build version reported by the handshake. */
+#define FAN_FIRMWARE_VERSION "0.1.0"
 
-#define PROTO_MAX_FRAME     2048
-#define PROTO_MAX_TYPE_LEN  16
-#define PROTO_MAX_TARGET_LEN 16
-#define PROTO_MAX_SESSION_LEN 64
-#define PROTO_MAX_ACTION_LEN 24
+/* Fan identity (§5): device_type is the shared fleet enum (1 = accessories);
+ * the device_id is what distinguishes this accessory. */
+#define FAN_DEVICE_TYPE  1
+#define FAN_DEVICE_ID    "fan"
 
-/* ── Session / identity ───────────────────────────────────── */
+/* Stable command ids (§6).  Per-device: 0–3 and 17 are shared with the mount,
+ * 4/5/7 are fan-specific; id 6 is unassigned. */
+#define PROTO_CMD_HANDSHAKE     0
+#define PROTO_CMD_CAPABILITIES  1
+#define PROTO_CMD_STATE         2
+#define PROTO_CMD_CONFIG_GET    3
+#define PROTO_CMD_MODE          4
+#define PROTO_CMD_SPEED         5
+#define PROTO_CMD_BOOTLOADER    7
+#define PROTO_CMD_RESET         17
+
+/* Response buffer: a full line plus the terminating NUL (LF is appended on
+ * send, CR is never emitted). */
+#define PROTO_RESPONSE_BUF_SIZE (PROTO_MAX_LINE + 1)
+
+/* Bounded TX drain timeout used while a deferred action (RESET/BOOTLOADER) is
+ * pending, so a response is either delivered or abandoned before the 200 ms
+ * reboot fires (F41). */
+#define PROTO_ACK_SEND_TIMEOUT_MS 100
+
+/* ── Wire-identifier mappings (§7) ─────────────────────────────── */
+
+static inline int proto_mode_wire(FanMode m) {
+    switch (m) {
+    case FAN_MODE_OFF:    return 0;
+    case FAN_MODE_AUTO:   return 1;
+    case FAN_MODE_MANUAL: return 2;
+    default:              return 0;
+    }
+}
+
+static inline FanMode proto_mode_from_wire(uint32_t v) {
+    switch (v) {
+    case 0: return FAN_MODE_OFF;
+    case 1: return FAN_MODE_AUTO;
+    case 2: return FAN_MODE_MANUAL;
+    default: return FAN_MODE_OFF;
+    }
+}
+
+/* ── Session / identity (proto_session.c) ──────────────────────── */
 
 void proto_session_init(void);
 uint32_t proto_boot_id(void);
-void proto_boot_id_str(char *out, size_t cap);
 uint32_t proto_config_rev(void);
 void proto_config_rev_bump(void);
-
-/* ── Idempotency (ring keyed by request id) ───────────────── */
-
-typedef struct { uint32_t id; bool ok; const char *error; } proto_seen_entry_t;
-bool proto_action_lookup(uint32_t id, proto_seen_entry_t *out);
-void proto_action_record(uint32_t id, bool ok, const char *error);
+bool proto_session_handshake_done(void);
+void proto_session_mark_handshake(void);
+/* Revoke protocol authorization (a failed/incompatible handshake) without
+ * touching the idempotency cache. */
+void proto_session_invalidate(void);
+/* Full session teardown: revoke authorization and clear the idempotency cache. */
 void proto_session_reset(void);
 
-/* ── JSON parser ──────────────────────────────────────────── */
+/* ── Idempotency (proto_session.c) ─────────────────────────────── */
 
-bool proto_json_validate(const char *json);
-bool proto_json_has_key(const char *json, const char *key);
-bool proto_json_get_string(const char *json, const char *key, char *out, size_t cap);
-bool proto_json_get_float(const char *json, const char *key, float *out);
-bool proto_json_get_int(const char *json, const char *key, int *out);
-bool proto_json_get_u32(const char *json, const char *key, uint32_t *out);
-bool proto_json_get_int64(const char *json, const char *key, int64_t *out);
-bool proto_json_get_bool(const char *json, const char *key, bool *out);
-bool proto_json_get_object(const char *json, const char *key, char *out, size_t cap);
-bool proto_buf_append(char *buf, size_t cap, size_t *len, const char *fmt, ...)
-    __attribute__((format(printf, 4, 5)));
+typedef enum {
+    PROTO_IDEM_MISS = 0,   /* not seen — execute */
+    PROTO_IDEM_REPLAY,     /* seen with same cmd+args — replay recorded result */
+    PROTO_IDEM_COLLISION,  /* seen with different cmd+args — reject */
+} proto_idem_result_t;
 
-/* ── Framing ──────────────────────────────────────────────── */
+proto_idem_result_t proto_action_lookup(uint32_t id, uint32_t cmd,
+                                        const double *args, uint8_t nargs,
+                                        uint8_t *result_out);
+void proto_action_record(uint32_t id, uint32_t cmd,
+                         const double *args, uint8_t nargs, uint8_t result);
+/* True when `id` is cached under a different command — a collision that must be
+ * rejected regardless of which command carries it.  `cmd` is the full u32 field,
+ * never truncated, so an unknown (large) command id cannot alias a known one. */
+bool proto_id_collides(uint32_t id, uint32_t cmd);
+
+/* ── Pending deferred action (proto_action.c) ────────────────────
+ *
+ * One flag for "a RESET/BOOTLOADER timer is armed or about to be armed".  Its
+ * lifecycle is independent of the idempotency cache and of proto_session_reset:
+ * it is cleared only when the timer callback runs (or the device reboots). */
+bool proto_action_pending(void);
+void proto_action_set_pending(void);
+void proto_action_clear_pending(void);
+
+/* The bounded TX drain timeout to use while a deferred action is pending: the
+ * nominal PROTO_ACK_SEND_TIMEOUT_MS, capped by the time remaining before the
+ * 200 ms reboot fires (F41).  Returns 0 when the reboot is already due. */
+uint32_t proto_action_tx_timeout_ms(void);
+
+/* ── Framing (proto_frame.c) ───────────────────────────────────── */
 
 void proto_feed(const uint8_t *data, size_t len);
 void proto_frame_reset(void);
-void proto_send_body(const char *body);
-void proto_dispatch(const char *body);
+void proto_send_line(const char *line);
 
-/* ── Response envelope helpers ────────────────────────────── */
+/* Emit a response carrying only the result code: "<cmd>,<id>,<result>". */
+void proto_send_result(uint32_t cmd, uint32_t id, uint8_t result);
 
-/*
- * Write the response prefix: {"proto":2,"type":...,"id":...,"session":...,
- * "boot_id":...,"ok":true|false. The caller then appends `,"data":{...}` and
- * closes with `}`, or calls proto_env_error().
- */
-static inline void proto_env_begin(char *out, size_t cap, size_t *len,
-                                   const char *type, uint32_t id,
-                                   const char *session, bool ok) {
-    char boot[9];
-    proto_boot_id_str(boot, sizeof(boot));
-    proto_buf_append(out, cap, len,
-        "{\"proto\":%d,\"type\":\"%s\",\"id\":%lu,\"session\":\"%s\","
-        "\"boot_id\":\"%s\",\"ok\":%s",
-        PROTO_VERSION, type, (unsigned long) id, session, boot,
-        ok ? "true" : "false");
-}
+/* Same as proto_send_result(), but queues the line with a bounded drain timeout
+ * instead of the default.  Used for the deferred-action ACK, which must be
+ * queued (or abandoned) before the 200 ms reboot fires. */
+void proto_send_result_timeout(uint32_t cmd, uint32_t id, uint8_t result,
+                               uint32_t timeout_ms);
 
-/* Append the error object and close the envelope. */
-static inline void proto_env_error(char *out, size_t cap, size_t *len,
-                                   const char *code, const char *message) {
-    proto_buf_append(out, cap, len,
-        ",\"error\":{\"code\":\"%s\",\"message\":\"%s\",\"field\":null}}",
-        code, message);
-}
+/* Finalize a response writer: send its line, or log an over-long refusal. */
+void proto_send_writer(proto_csv_writer_t *w);
 
-/* ── Handlers (one per message family) ────────────────────── */
+/* ── Dispatch (proto_dispatch.c) ───────────────────────────────── */
 
-void proto_handle_capabilities(const char *req, uint32_t id, char *out, size_t cap);
-void proto_handle_state(const char *req, uint32_t id, char *out, size_t cap);
-void proto_handle_action(const char *req, uint32_t id, char *out, size_t cap);
-void proto_handle_config(const char *req, uint32_t id, char *out, size_t cap);
-void proto_handle_control(const char *req, uint32_t id, char *out, size_t cap);
+void proto_dispatch_line(const char *line);
+/* A line that failed framing: recover cmd/id for correlation, or answer the
+ * uncorrelated sentinel.  Never routes to a handler. */
+void proto_dispatch_malformed(const char *line);
+void proto_handle_handshake(uint32_t id, const proto_csv_field_t *fields, int n);
+
+/* ── Handlers ──────────────────────────────────────────────────── */
+
+void proto_handle_capabilities(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_state(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_config_get(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_mode(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_speed(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_bootloader(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_reset(uint32_t id, const proto_csv_field_t *fields, int n);

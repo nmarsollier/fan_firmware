@@ -2,11 +2,14 @@
 #include "usb_cdc.h"
 #include "usb_cdc_internal.h"
 
+#include "esp_log.h"
 #include "tinyusb_cdc_acm.h"
 #include "class/cdc/cdc_device.h"   /* tud_cdc_n_write_clear */
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+
+static const char *TAG = "USB_CDC_TX";
 
 /* Give up queueing a frame if the host stops draining the CDC ring for this
  * long.  A command response is small and sent rarely, so this only trips when
@@ -25,47 +28,60 @@ void usb_cdc_tx_reset(void) {
         return;
     }
 
-    /* Serialise with usb_cdc_send(): clearing the FIFO mid-send would drop the
-     * front of a frame and leave its tail queued, reproducing the same
-     * half-frame corruption this reset is meant to prevent. Bound the wait so
-     * a stuck sender cannot hang the TinyUSB task indefinitely. */
-    if (xSemaphoreTake(usb_cdc_tx_mutex, pdMS_TO_TICKS(200)) == pdTRUE) {
-        tud_cdc_n_write_clear(TINYUSB_CDC_ACM_0);
-        s_tx_failed = false;
-        xSemaphoreGive(usb_cdc_tx_mutex);
-    }
+    /* The RX task is the sole owner of the TX mutex (all sends and this reset run
+     * in it), so the mutex is never contended here: take it without a bounded
+     * timeout and the reset is always effective (A19).  Clearing the FIFO mid-send
+     * cannot happen because the reset runs before the drain, not during a send. */
+    xSemaphoreTake(usb_cdc_tx_mutex, portMAX_DELAY);
+    tud_cdc_n_write_clear(TINYUSB_CDC_ACM_0);
+    s_tx_failed = false;
+    xSemaphoreGive(usb_cdc_tx_mutex);
 }
 
-bool usb_cdc_send(const uint8_t *data, size_t len) {
+bool usb_cdc_send_timeout(const uint8_t *data, size_t len, uint32_t timeout_ms) {
     if (data == NULL || len == 0) {
         return false;
     }
 
-    if (usb_cdc_tx_mutex == NULL || s_tx_failed) {
+    if (usb_cdc_tx_mutex == NULL) {
         return false;
     }
 
-    if (xSemaphoreTake(usb_cdc_tx_mutex, pdMS_TO_TICKS(10)) != pdTRUE) {
+    /* A zero budget means "do not start a transmission" (F40). */
+    if (timeout_ms == 0) {
         return false;
     }
 
-    /* Queue the whole frame, advancing past whatever the CDC TX ring accepts.
-     * When the ring is full, yield so the TinyUSB task drains it to the host.
-     * A partially-queued frame must never be left behind: the next frame would
-     * be read as the tail of this one and desynchronise the length framing. */
+    /* The absolute deadline covers the whole attempt, including the mutex
+     * acquisition, partial writes and the final flush (F40). */
     const TickType_t start = xTaskGetTickCount();
-    const TickType_t timeout_ticks = pdMS_TO_TICKS(USB_CDC_TX_TIMEOUT_MS);
+    const TickType_t timeout_ticks = pdMS_TO_TICKS(timeout_ms);
+
+    /* Bound the mutex acquisition to the remaining budget, never a fixed 10 ms
+     * that could exceed a small budget (F40). */
+    uint32_t mutex_ms = timeout_ms < 10 ? timeout_ms : 10;
+    if (xSemaphoreTake(usb_cdc_tx_mutex, pdMS_TO_TICKS(mutex_ms)) != pdTRUE) {
+        return false;
+    }
+
+    /* s_tx_failed is read/written under the TX mutex (A19).  Once set, further
+     * sends are refused until a reconnect runs usb_cdc_tx_reset(). */
+    if (s_tx_failed) {
+        xSemaphoreGive(usb_cdc_tx_mutex);
+        return false;
+    }
+
     size_t off = 0;
     while (off < len) {
+        /* Check the deadline before each write so a transmission is never
+         * started once the budget is exhausted (F40). */
+        if ((TickType_t)(xTaskGetTickCount() - start) >= timeout_ticks) {
+            s_tx_failed = true;
+            break;
+        }
         size_t queued = tinyusb_cdcacm_write_queue(TINYUSB_CDC_ACM_0, data + off, len - off);
         off += queued;
         if (off == len) {
-            break;
-        }
-        if (queued == 0 && (TickType_t)(xTaskGetTickCount() - start) >= timeout_ticks) {
-            /* Partially queued — the tail of this frame is missing and cannot
-             * be retracted.  Abandon the stream and force a host reconnect. */
-            s_tx_failed = true;
             break;
         }
         tinyusb_cdcacm_write_flush(TINYUSB_CDC_ACM_0, 0);
@@ -76,4 +92,8 @@ bool usb_cdc_send(const uint8_t *data, size_t len) {
 
     xSemaphoreGive(usb_cdc_tx_mutex);
     return off == len;
+}
+
+bool usb_cdc_send(const uint8_t *data, size_t len) {
+    return usb_cdc_send_timeout(data, len, USB_CDC_TX_TIMEOUT_MS);
 }

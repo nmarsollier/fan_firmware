@@ -45,13 +45,25 @@ extern SemaphoreHandle_t led_mutex;
 
 /* ── Internal helpers ─────────────────────────────────────── */
 
-/* Set the WS2812 color (RGB). */
-void led_set_color(uint8_t r, uint8_t g, uint8_t b);
+/* Set the WS2812 color (RGB).  Returns true when the transmission was queued
+ * successfully, false otherwise (so the caller does not mark the state applied). */
+bool led_set_color(uint8_t r, uint8_t g, uint8_t b);
 
-/* Start / stop the beacon animation (blink, error). */
-void led_beacon_start(void);
+/* Start / stop the beacon animation (blink, error).  Start returns true when the
+ * animation state was recorded successfully. */
+bool led_beacon_start(void);
 void led_beacon_stop(void);
 
-/* Internal: apply a state transition (green / beacon). Only called from
+/* Advance the beacon animation: set the on/off color for the current phase,
+ * based on elapsed time (no timer, no blocking in a callback — A29).  Called from
+ * led_update() in the runtime loop. */
+void led_beacon_update(void);
+
+/* Internal: apply a state transition (green / yellow / beacon). Only called from
  * led_update() — not part of the public API. */
 void led_set_state(LedState state);
+
+/* Mark the current state as not-yet-applied, so led_set_state() retries it on the
+ * next led_update() even though the logical state is unchanged.  Used when the
+ * first RMT transmission during led_init() fails (A32). */
+void led_mark_unapplied(void);

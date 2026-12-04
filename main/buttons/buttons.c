@@ -1,8 +1,8 @@
 /* Buttons — buttons.c — local push button.
  *
- * One push-to-GND button (active-low): the fan mode cycle. The pin is sampled
- * on a fast esp_timer tick and debounced; the press edge is applied on the
- * runtime loop.
+ * One push-to-GND button (active-low): the fan mode cycle.  The pin is sampled
+ * on a fast esp_timer tick and debounced; each press edge is counted and applied
+ * on the runtime loop.  The cycle is AUTO → MANUAL → OFF → AUTO (D13).
  */
 #include "buttons.h"
 
@@ -11,6 +11,7 @@
 #include "esp_err.h"
 #include "esp_timer.h"
 #include "fan.h"
+#include "freertos/FreeRTOS.h"
 
 /* Sample period and the stability a level change must persist before it is
  * accepted: 5 samples × 5 ms = 25 ms of a stable level, enough to reject
@@ -20,12 +21,13 @@
 
 typedef struct {
     bool pressed;        /* current debounced level */
-    bool press_pending;  /* press edge awaiting the runtime loop */
+    uint8_t press_pending; /* press edges awaiting the runtime loop */
     uint8_t count;       /* consecutive samples differing from `pressed` */
 } Button;
 
 static Button s_fan_button;
 static esp_timer_handle_t s_sample_timer;
+static portMUX_TYPE s_press_lock = portMUX_INITIALIZER_UNLOCKED;
 
 /* Button bridges the pin to GND, so pressed == LOW. */
 static bool read_raw(gpio_num_t pin) {
@@ -47,21 +49,17 @@ static bool debounce(Button *b, bool raw) {
 }
 
 /* Fast periodic sample: debounce only — the action runs on the runtime loop so
- * fan state is never touched from the timer context. */
+ * fan state is never touched from the timer context.  Each press edge is counted
+ * (never coalesced to a bool) so no valid press is lost, and the count is
+ * saturated to avoid a silent overflow (A10/A25). */
 static void sample_timer_cb(void *arg) {
     (void) arg;
     if (debounce(&s_fan_button, read_raw(BUTTON_FAN_MODE_GPIO))) {
-        s_fan_button.press_pending = true;
-    }
-}
-
-/* Next fan mode in the cycle off → auto → manual → off. */
-static FanMode next_fan_mode(FanMode mode) {
-    switch (mode) {
-    case FAN_MODE_OFF:    return FAN_MODE_AUTO;
-    case FAN_MODE_AUTO:   return FAN_MODE_MANUAL;
-    case FAN_MODE_MANUAL: return FAN_MODE_OFF;
-    default:              return FAN_MODE_AUTO;
+        portENTER_CRITICAL(&s_press_lock);
+        if (s_fan_button.press_pending < UINT8_MAX) {
+            s_fan_button.press_pending++;
+        }
+        portEXIT_CRITICAL(&s_press_lock);
     }
 }
 
@@ -84,9 +82,15 @@ void buttons_init(void) {
 }
 
 void buttons_update(void) {
-    if (s_fan_button.press_pending) {
-        s_fan_button.press_pending = false;
-        fan_set_mode(next_fan_mode(fan_get_mode()));
+    portENTER_CRITICAL(&s_press_lock);
+    uint8_t presses = s_fan_button.press_pending;
+    s_fan_button.press_pending = 0;
+    portEXIT_CRITICAL(&s_press_lock);
+
+    /* Apply every counted press edge; each advances the mode cycle once
+     * atomically inside the fan module (A25). */
+    for (uint8_t i = 0; i < presses; i++) {
+        fan_cycle_mode();
     }
 }
 

@@ -29,6 +29,7 @@
 #define FAN_RELAY_ACTIVE_LEVEL 1
 #define FAN_SPEED_MAX         100    /* user speed at full duty (2200 RPM) */
 #define FAN_SPEED_MIN         1      /* user speed at FAN_MIN_PWM_PCT (≈450 RPM) */
+#define FAN_DEFAULT_MANUAL_SPEED 60  /* MANUAL speed before the host sets one (D14) */
 #define FAN_MIN_PWM_PCT       20     /* Noctua minimum duty (≈450 RPM) */
 #define FAN_MAX_PWM_PCT       100    /* full duty (2200 RPM) */
 #define FAN_RPM_MIN           450    /* NF-A8 PWM at FAN_MIN_PWM_PCT */

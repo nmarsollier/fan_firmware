@@ -1,37 +1,23 @@
-/* Proto — proto_config.c — CONFIG: mock, read-only for now.
+/* Proto — proto_config.c — CONFIG_GET.
  *
- * Real persistent configuration is not ported yet, so `get` returns defaults
- * and `set` is rejected with NOT_SUPPORTED.
+ * The fan has no persistent configuration yet (config/set is not implemented),
+ * so CONFIG_GET reports only the persisted config revision — the change-detection
+ * mechanism the client can already rely on.
  */
 #include "proto_internal.h"
 
-#include <string.h>
-
-#include "config.h"
-
-void proto_handle_config(const char *req, uint32_t id, char *out, size_t cap) {
-    char op[PROTO_MAX_ACTION_LEN] = {0};
-    char session[PROTO_MAX_SESSION_LEN] = {0};
-    proto_json_get_string(req, "op", op, sizeof(op));
-    proto_json_get_string(req, "session", session, sizeof(session));
-
-    size_t len = 0;
-    out[0] = '\0';
-
-    if (strcmp(op, "get") == 0) {
-        proto_env_begin(out, cap, &len, "config", id, session, true);
-        proto_buf_append(out, cap, &len,
-            ",\"data\":{\"config_rev\":%lu,\"saved_rev\":%lu,"
-            "\"config\":{\"pwm_freq_hz\":25000}}}",
-            (unsigned long) proto_config_rev(),
-            (unsigned long) proto_config_rev());
-    } else if (strcmp(op, "set") == 0) {
-        proto_env_begin(out, cap, &len, "config", id, session, false);
-        proto_env_error(out, cap, &len, "NOT_SUPPORTED",
-                        "config set not implemented yet");
-    } else {
-        proto_env_begin(out, cap, &len, "config", id, session, false);
-        proto_env_error(out, cap, &len, "INVALID_ARGUMENT",
-                        "op must be get or set");
+void proto_handle_config_get(uint32_t id, const proto_csv_field_t *fields, int n) {
+    (void) fields;
+    if (n != 2) {
+        proto_send_result(PROTO_CMD_CONFIG_GET, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
     }
+
+    char buf[PROTO_RESPONSE_BUF_SIZE];
+    proto_csv_writer_t w;
+    proto_csv_writer_init(&w, buf, sizeof(buf));
+    proto_csv_writer_append(&w, "%u,%lu,%u", PROTO_CMD_CONFIG_GET,
+                            (unsigned long) id, PROTO_RESULT_OK);
+    proto_csv_put_u32(&w, proto_config_rev());
+    proto_send_writer(&w);
 }

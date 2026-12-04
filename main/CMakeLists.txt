@@ -10,6 +10,7 @@ idf_component_register(
 
         "ds18b20/ds18b20_init.c"
         "ds18b20/ds18b20_read.c"
+        "ds18b20/ds18b20_parse.c"
 
         "fan/fan.c"
         "buttons/buttons.c"
@@ -20,7 +21,8 @@ idf_component_register(
 
         "proto/proto_init.c"
         "proto/proto_frame.c"
-        "proto/proto_json.c"
+        "proto/proto_line.c"
+        "proto/proto_csv.c"
         "proto/proto_dispatch.c"
         "proto/proto_session.c"
         "proto/proto_capabilities.c"

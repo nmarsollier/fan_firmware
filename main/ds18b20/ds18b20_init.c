@@ -3,8 +3,8 @@
  * Purpose: bring up the mirror-temperature sensor on its 1-wire bus.
  *
  * Creates an RMT-backed 1-wire bus on DS18B20_GPIO and probes for the sensor
- * with a reset pulse. A missing sensor is not fatal: the environment module
- * reports the mirror temperature unavailable.
+ * with a reset pulse.  A missing sensor is not fatal: the sensor is optional
+ * (D15), and ds18b20_update() re-probes a later-connected sensor (D10).
  */
 #include "ds18b20_internal.h"
 
@@ -16,11 +16,19 @@ Ds18b20Sensor ds18b20_sensor;
 
 esp_err_t ds18b20_init(void) {
     ds18b20_sensor.bus = NULL;
+    ds18b20_sensor.lock = NULL;
     ds18b20_sensor.present = false;
+    ds18b20_sensor.valid = false;
+    ds18b20_sensor.ever_valid = false;
     ds18b20_sensor.converting = false;
     ds18b20_sensor.convert_started_us = 0;
-    ds18b20_sensor.valid = false;
     ds18b20_sensor.temperature_c = 0.0f;
+    ds18b20_sensor.consecutive_failures = 0;
+    ds18b20_sensor.probe_countdown = 0;
+
+    /* Static mutex: cannot fail, so the sensor state is always synchronised
+     * (A33).  If the 1-wire bus fails below, the sensor is simply unavailable. */
+    ds18b20_sensor.lock = xSemaphoreCreateMutexStatic(&ds18b20_sensor.lock_buffer);
 
     onewire_bus_config_t bus_config = {
         .bus_gpio_num = DS18B20_GPIO,
@@ -40,12 +48,15 @@ esp_err_t ds18b20_init(void) {
     /* A reset pulse finds any device on the bus. */
     err = onewire_bus_reset(ds18b20_sensor.bus);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "no DS18B20 on GPIO %d (%s) — mirror unavailable",
-                 (int) DS18B20_GPIO, esp_err_to_name(err));
+        /* No sensor at boot: a valid configuration (D15).  ds18b20_update()
+         * re-probes at a bounded interval. */
+        ESP_LOGI(TAG, "no DS18B20 on GPIO %d — optional sensor absent",
+                 (int) DS18B20_GPIO);
         return err;
     }
 
     ds18b20_sensor.present = true;
+    ds18b20_sensor.probe_countdown = 0;
     ESP_LOGI(TAG, "DS18B20 ready on GPIO %d", (int) DS18B20_GPIO);
     return ESP_OK;
 }

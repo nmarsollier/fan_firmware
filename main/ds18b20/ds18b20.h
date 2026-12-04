@@ -7,30 +7,47 @@
 /*
  * DS18B20 mirror-temperature sensor on a dedicated 1-wire GPIO (DS18B20_GPIO).
  *
- * The sensor is read with a non-blocking state machine: each ds18b20_update()
- * advances a 12-bit conversion (~750 ms) so the runtime loop never stalls on
- * the slow conversion. The latest successful reading is cached and exposed by
- * the getters below.
+ * The sensor is **optional** (D15): the fan works identically without one.  It
+ * is read with a non-blocking state machine so the runtime loop never stalls on
+ * the slow conversion.  A sensor that is absent at boot is re-probed at a bounded
+ * interval (D10); a sensor that stops reading is re-acquired automatically.  The
+ * latest reading and the detection state are cached and exposed below, and are
+ * serialised so a snapshot is coherent (A09).
  */
 
+/* Coherent snapshot of the sensor state. */
+typedef struct {
+    bool present;            /* currently detected (responds to a reset) */
+    bool valid;              /* a valid (CRC-checked) reading is cached */
+    float temperature_c;     /* cached temperature (valid only when valid) */
+    bool persistent_failure; /* a previously-valid sensor stopped reading (D11) */
+} Ds18b20State;
+
 /*
- * Bring up the 1-wire bus and probe for the sensor. Returns ESP_OK when the
- * sensor answered the boot reset, or an error otherwise. A missing sensor is
- * not fatal: the environment module just reports the mirror unavailable.
+ * Bring up the 1-wire bus and probe for the sensor.  Returns ESP_OK when the
+ * sensor answered the boot reset, or an error otherwise.  A missing sensor is
+ * not fatal: the environment module reports the mirror unavailable.
  */
 esp_err_t ds18b20_init(void);
 
-/* True once the sensor answered the boot reset. */
-bool ds18b20_is_present(void);
-
 /*
- * Advance the non-blocking conversion/read state machine. Called from the
+ * Advance the non-blocking conversion/read state machine.  Called from the
  * runtime loop; safe to call every tick.
  */
 void ds18b20_update(void);
+
+/* True once a sensor is currently detected (at boot or later, D10). */
+bool ds18b20_is_present(void);
 
 /* True once a temperature has been read successfully. */
 bool ds18b20_reading_valid(void);
 
 /* Last cached mirror temperature in °C (valid only when reading_valid()). */
 float ds18b20_get_temperature_c(void);
+
+/* True when a previously-valid sensor has stopped producing valid readings for
+ * a persistent interval (D11).  False if a sensor was never detected. */
+bool ds18b20_persistent_failure(void);
+
+/* Coherent snapshot of the sensor state. */
+void ds18b20_get_state(Ds18b20State *out);

@@ -1,9 +1,10 @@
 /* Led — led_state.c
  *
- * Purpose: apply LED state transitions (green / beacon).
+ * Purpose: apply LED state transitions (green / yellow / beacon).
  *
  * Internal helper called exclusively from led_update(); other modules must
- * never call led_set_state() directly.
+ * never call led_set_state() directly.  A state is only marked applied once its
+ * RMT transmission (or beacon animation) is actually queued (A12).
  */
 #include "led_internal.h"
 
@@ -26,24 +27,30 @@ static uint8_t s_rgb[3];
  * the channel reports completion. */
 static bool s_pending;
 
-/* ── Internal API ──────────────────────────────────────────── */
+/* A32: set when the current state's color/animation could not be applied, so
+ * led_set_state() retries on the next led_update() even though the logical
+ * state is unchanged. */
+static bool s_apply_failed;
 
-void led_set_color(uint8_t r, uint8_t g, uint8_t b) {
-    /* Never transmit unsynchronised: if the mutex failed to initialise there is
-     * no way to guarantee s_rgb is not overwritten mid-transmission. */
-    if (led_mutex == NULL) {
-        return;
+void led_mark_unapplied(void) {
+    s_apply_failed = true;
+}
+
+bool led_set_color(uint8_t r, uint8_t g, uint8_t b) {
+    /* If any of the handles is NULL the LED was never brought up; no-op. */
+    if (led_mutex == NULL || led_tx_chan == NULL || led_encoder == NULL) {
+        return false;
     }
     if (xSemaphoreTake(led_mutex, portMAX_DELAY) != pdTRUE) {
-        return;
+        return false;
     }
 
-    /* If the previous transmission is still pending, drop this update rather
-     * than overwrite s_rgb while RMT is still reading it. */
+    /* If the previous transmission is still pending, wait for it before reusing
+     * s_rgb (RMT may still be encoding from it). */
     if (s_pending) {
         if (rmt_tx_wait_all_done(led_tx_chan, 0) != ESP_OK) {
             xSemaphoreGive(led_mutex);
-            return;
+            return false;
         }
         s_pending = false;
     }
@@ -54,6 +61,7 @@ void led_set_color(uint8_t r, uint8_t g, uint8_t b) {
 
     rmt_transmit_config_t tx_conf = { .loop_count = 0 };
     esp_err_t err = rmt_transmit(led_tx_chan, led_encoder, s_rgb, sizeof(s_rgb), &tx_conf);
+    bool queued = (err == ESP_OK);
     if (err == ESP_OK) {
         /* A WS2812 frame is ~30 µs, so 100 ms is effectively "until done". */
         err = rmt_tx_wait_all_done(led_tx_chan, 100);
@@ -67,27 +75,39 @@ void led_set_color(uint8_t r, uint8_t g, uint8_t b) {
     }
 
     xSemaphoreGive(led_mutex);
+    /* Applied if the frame was queued; a pending completion is still applied. */
+    return queued;
 }
 
 void led_set_state(LedState state) {
-    if (state == led_current_state) {
+    if (state == led_current_state && !s_apply_failed) {
         return;
     }
 
-    led_current_state = state;
-
-    /* Stop the animation (if any) before applying the new state. */
-    led_beacon_stop();
-
+    /* Apply the new state first.  Only on success do we stop the old beacon and
+     * update the state, so a failed RMT transmit keeps the previous state (and
+     * its beacon) intact for the next retry (A32). */
+    bool applied = false;
     switch (state) {
     case LED_STATE_NORMAL:
-        led_set_color(LED_NORMAL_R, LED_NORMAL_G, LED_NORMAL_B);
+        applied = led_set_color(LED_NORMAL_R, LED_NORMAL_G, LED_NORMAL_B);
         break;
     case LED_STATE_MANUAL:
-        led_set_color(LED_MANUAL_R, LED_MANUAL_G, LED_MANUAL_B);
+        applied = led_set_color(LED_MANUAL_R, LED_MANUAL_G, LED_MANUAL_B);
         break;
     case LED_STATE_ERROR:
-        led_beacon_start();
+        applied = led_beacon_start();
         break;
     }
+
+    if (!applied) {
+        s_apply_failed = true;
+        return;
+    }
+
+    s_apply_failed = false;
+    if (state != LED_STATE_ERROR) {
+        led_beacon_stop();
+    }
+    led_current_state = state;
 }

@@ -10,16 +10,19 @@ Keep this file in a simple format so it can be read and edited quickly.
 - **`~/Dev/bft_firmware`** — ESP32-S3 fork equatorial mount firmware (the mount
   this fan pairs with). Reference for the USB CDC-ACM serial protocol.
 - **`~/Dev/mount_panel`** — Go gateway (Alpaca/UI). Exposes the Alpaca Switch for
-  this project.
+  this project. The gateway side of PROTO01 is out of scope here.
 
 ## Project definition
 
 - Primary-mirror fan controller for a Newtonian telescope, on ESP32-S3.
+- **Autonomous** controller: the fan, button, AUTO timing and LED work without
+  USB, PC or the sensor (D13). USB and the DS18B20 are optional features.
 - Functions: fan control (Noctua NF-A8 PWM 12 V with relay), mirror temperature
-  (DS18B20, 1-wire) and an onboard RGB status LED (WS2812).
+  (DS18B20, 1-wire, optional) and an onboard RGB status LED (WS2812).
 - 12 V supply (fan and ESP); the ESP is also powered over USB.
-- USB CDC-ACM communication with JSON messages.
-- Hardware detail in `README.md`.
+- USB CDC-ACM communication with the **PROTO01 CSV line protocol** — the
+  authoritative wire contract is [`docs/PROTO01_SPECIFICATION.md`](docs/PROTO01_SPECIFICATION.md).
+- Hardware detail in `README.md` and `BOARD.md`.
 
 ## Architecture
 
@@ -33,29 +36,32 @@ Desktop app (Go) (Alpaca/UI) → USB CDC-ACM → Proto → Fan → GPIO (hardwar
 - **led** (`main/led/`) — the onboard RGB status LED (WS2812 via RMT).
 - **ds18b20** (`main/ds18b20/`) — DS18B20 mirror temperature (1-wire, non-blocking read).
 - **fan** (`main/fan/`) — Noctua PWM + relay + modes (off/auto/manual).
-- **usb_cdc** (`main/usb_cdc/`) — USB CDC-ACM transport.
-- **proto** (`main/proto/`) — `proto=2` protocol (framing, dispatch, handlers).
+- **usb_cdc** (`main/usb_cdc/`) — USB CDC-ACM transport (TinyUSB).
+- **proto** (`main/proto/`) — PROTO01 CSV protocol (framing, dispatch, session, idempotency, handlers).
 - **buttons** (`main/buttons/`) — local button (fan mode cycle).
 - **runtime** (`main/runtime/`) — init and main loop.
 
 ## Current state
 
-Implemented: `led` (onboard RGB status LED), `ds18b20` (mirror temperature,
-non-blocking 1-wire read), `fan` (Noctua PWM + relay, modes off/auto/manual;
-AUTO: max 45 min, then min), `usb_cdc` (transport, incl. download-mode
-handoff for single-USB flashing), `proto` (`proto=2` protocol,
-`device_id="fan"`, with capabilities/state/action/config/control handlers) and
-`buttons` (local fan mode cycle).
+Implemented and frozen (development audit closed):
 
-LED behaviour: the onboard RGB LED is green when healthy (off/auto) and yellow
-in manual mode; a green beacon (blink) signals a fault — the mirror temperature
-sensor is absent. In AUTO the fan runs max speed for the first 45 minutes after power-on, then
-drops to min speed.
+- `led` — onboard RGB status LED: green healthy, yellow manual, green beacon =
+  persistent sensor failure (sequential two-pulse animation).
+- `ds18b20` — mirror temperature (optional): non-blocking read, periodic
+  re-detection, persistent-failure recovery.
+- `fan` — Noctua PWM + relay, modes off/auto/manual; AUTO runs user speed 100 for
+  45 minutes after power-on then user speed 1; manual speed default 60; GPIO/LEDC
+  apply failures are reported (STATE → ERROR_STATE) and retried (A26).
+- `usb_cdc` — TinyUSB CDC-ACM transport, incl. download-mode handoff for
+  single-USB flashing and quiesce-before-uninstall.
+- `proto` — PROTO01 CSV (`proto=2`, `device_id="fan"`, 8 commands: HANDSHAKE,
+  CAPABILITIES, STATE, CONFIG_GET, MODE, SPEED, BOOTLOADER, RESET).
+- `buttons` — one push-to-GND button (GPIO 3): fan mode cycle AUTO → MANUAL → OFF → AUTO.
+- `runtime` — init (fan/button essential; NVS/LED/sensor/USB non-fatal) + 200 ms periodic loop.
 
-One physical button is wired (push-to-GND on GPIO 3): fan mode cycle (off/auto/manual).
-
-Pending: events/extended session, `config/set` with persistence, fan RPM (tach), and
-the Go gateway. Contract in `main/proto/README.md`.
+The owner-approved decisions are D1–D15 (spec §16). The host tooling lives in
+`scripts/` (flashing) and `test/proto/` (Python tests); firmware host tests are in
+`test/proto_unit/`.
 
 ## General rules
 
@@ -86,4 +92,5 @@ the Go gateway. Contract in `main/proto/README.md`.
 - **UPPER_CASE** for macros and defines
 - **Headers**: `#pragma once`, includes organized: the module's own first, then framework libraries
 - **Logging**: `ESP_LOGI()`, `ESP_LOGW()`, `ESP_LOGE()` with a static tag per file
-- **Results between layers**: use per-module `Result` types with the `{ ok, message }` shape
+- **Results**: module functions return `bool` success or `esp_err_t`; the protocol
+  uses the numeric result codes of `docs/PROTO01_SPECIFICATION.md` §9.
