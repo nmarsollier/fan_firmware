@@ -1,6 +1,6 @@
 /* Led — led_state.c
  *
- * Purpose: apply LED state transitions (green / yellow / beacon).
+ * Purpose: apply LED state transitions (red / green / blue / beacon).
  *
  * Internal helper called exclusively from led_update(); other modules must
  * never call led_set_state() directly.  A state is only marked applied once its
@@ -13,7 +13,7 @@
 
 /* ── Shared state ──────────────────────────────────────────── */
 
-LedState led_current_state = LED_STATE_NORMAL;
+LedState led_current_state = LED_STATE_AUTO;
 
 static const char *TAG = "LED";
 
@@ -55,8 +55,8 @@ bool led_set_color(uint8_t r, uint8_t g, uint8_t b) {
         s_pending = false;
     }
 
-    s_rgb[0] = g;   /* WS2812/SK6812 wire order is GRB (green first) */
-    s_rgb[1] = r;
+    s_rgb[0] = r;   /* LED byte order is RGB (this board's clone) */
+    s_rgb[1] = g;
     s_rgb[2] = b;
 
     rmt_transmit_config_t tx_conf = { .loop_count = 0 };
@@ -89,8 +89,11 @@ void led_set_state(LedState state) {
      * its beacon) intact for the next retry (A32). */
     bool applied = false;
     switch (state) {
-    case LED_STATE_NORMAL:
-        applied = led_set_color(LED_NORMAL_R, LED_NORMAL_G, LED_NORMAL_B);
+    case LED_STATE_OFF:
+        applied = led_set_color(LED_OFF_R, LED_OFF_G, LED_OFF_B);
+        break;
+    case LED_STATE_AUTO:
+        applied = led_set_color(LED_AUTO_R, LED_AUTO_G, LED_AUTO_B);
         break;
     case LED_STATE_MANUAL:
         applied = led_set_color(LED_MANUAL_R, LED_MANUAL_G, LED_MANUAL_B);

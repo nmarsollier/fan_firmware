@@ -59,9 +59,10 @@ static void usb_cdc_rx_task(void *arg) {
 
     while (true) {
         /* If a TinyUSB teardown has been requested, stop touching TinyUSB and
-         * spin here until the reboot (F47). */
+         * spin here until the reboot (F47).  vTaskDelay(1) actually blocks (a
+         * 0-tick delay would only yield, not sleep). */
         if (usb_cdc_rx_should_quiesce()) {
-            vTaskDelay(pdMS_TO_TICKS(1));
+            vTaskDelay(1);
             continue;
         }
 

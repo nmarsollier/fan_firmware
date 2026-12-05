@@ -80,11 +80,11 @@ esp_err_t rmt_transmit(rmt_channel_handle_t channel, rmt_encoder_handle_t encode
     if (g_rmt_transmit_fail) {
         return -1;
     }
-    /* WS2812 GRB wire order: payload[0]=g, [1]=r, [2]=b. */
+    /* LED byte order is RGB (this board's clone): payload[0]=r, [1]=g, [2]=b. */
     if (payload != NULL && payload_bytes == 3) {
         const uint8_t *p = (const uint8_t *) payload;
-        g_rmt_g = p[0];
-        g_rmt_r = p[1];
+        g_rmt_r = p[0];
+        g_rmt_g = p[1];
         g_rmt_b = p[2];
     }
     return 0;

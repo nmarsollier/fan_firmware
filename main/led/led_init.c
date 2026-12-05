@@ -3,7 +3,7 @@
  * Purpose: initialise the RMT-based WS2812 driver on the onboard GPIO.
  *
  * Configures an RMT TX channel at 10 MHz with a bytes encoder tuned to the
- * WS2812 bit timing, and starts with the NORMAL (green) color.  The LED is a
+ * WS2812 bit timing, and starts with the AUTO (green) color.  The LED is a
  * status indicator, not an essential subsystem (A27/A28): any RMT/mutex failure
  * leaves the handles NULL so led_set_color() becomes a no-op, never an abort.
  */
@@ -75,11 +75,11 @@ void led_init(void) {
         return;
     }
 
-    /* Set the initial NORMAL color; led_set_state() skips it because the default
-     * state is already NORMAL, so the WS2812 would otherwise never light.  A
+    /* Set the initial AUTO color; led_set_state() skips it because the default
+     * state is already AUTO, so the WS2812 would otherwise never light.  A
      * failed first transmission is recorded so led_update() retries once the
      * peripheral is available again (A32). */
-    if (!led_set_color(LED_NORMAL_R, LED_NORMAL_G, LED_NORMAL_B)) {
+    if (!led_set_color(LED_AUTO_R, LED_AUTO_G, LED_AUTO_B)) {
         led_mark_unapplied();
     }
 }

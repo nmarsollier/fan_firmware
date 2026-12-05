@@ -58,7 +58,7 @@ and a re-flash afterwards).
    AUTO, relay closed, PWM at 100 % duty (instrument). After 45 minutes, PWM
    drops to ~20 % duty (instrument). The fan runs and the LED is solid green.
 2. **Button cycle** — with no USB, press the button: AUTO → MANUAL → OFF → AUTO.
-   Verify the relay opens in OFF (fan stops) and the LED is green/yellow/green
+   Verify the relay opens in OFF (fan stops) and the LED is green/blue/red/green
    across the cycle.
 3. **Manual speed default** — enter MANUAL via the button: PWM duty corresponds
    to user speed 60 (~67 % duty). Power-cycle: mode returns to AUTO, and manual

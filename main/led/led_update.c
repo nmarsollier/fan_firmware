@@ -5,10 +5,11 @@
  *
  * Called from the runtime loop every ~200 ms.  Picks the LED state:
  *
- *   1. Manual mode          -> yellow (solid) — mode indication is preserved.
+ *   1. Manual mode          -> blue (solid) — mode indication is preserved.
  *   2. Persistent sensor failure (a previously-valid sensor stopped reading)
  *                            -> green beacon (blink-blink-pause).
- *   3. Otherwise (off/auto)  -> green (normal).
+ *   3. Off mode             -> red (solid).
+ *   4. Auto mode            -> green (solid).
  *
  * An absent sensor is a valid configuration (D15): it is never a fault by
  * itself, and the initial conversion is not a fault.  Only a sensor that was
@@ -23,7 +24,7 @@
 #include "fan.h"
 
 void led_update(void) {
-    /* A30: MANUAL (yellow) has priority over the persistent-sensor-failure
+    /* A30: MANUAL (blue) has priority over the persistent-sensor-failure
      * beacon — the mode indication is always preserved.  The beacon is only
      * shown in off/auto modes. */
     if (fan_get_mode() == FAN_MODE_MANUAL) {
@@ -31,7 +32,9 @@ void led_update(void) {
     } else if (ds18b20_persistent_failure()) {
         led_set_state(LED_STATE_ERROR);
         led_beacon_update();   /* advance the animation (driven by the runtime) */
+    } else if (fan_get_mode() == FAN_MODE_OFF) {
+        led_set_state(LED_STATE_OFF);
     } else {
-        led_set_state(LED_STATE_NORMAL);
+        led_set_state(LED_STATE_AUTO);
     }
 }

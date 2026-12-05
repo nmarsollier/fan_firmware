@@ -69,7 +69,7 @@ Desktop app (Go) (Alpaca/UI) → USB CDC-ACM → Proto → Fan → GPIO (hardwar
 
 Implemented and frozen (development audit closed):
 
-- `led` — onboard RGB status LED: green healthy, yellow manual, green beacon =
+- `led` — onboard RGB status LED: red off, green auto, blue manual, green beacon =
   persistent sensor failure (sequential two-pulse animation).
 - `ds18b20` — mirror temperature (optional): non-blocking read, periodic
   re-detection, persistent-failure recovery.

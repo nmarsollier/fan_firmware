@@ -29,14 +29,14 @@ extern int g_rmt_r, g_rmt_g, g_rmt_b;
 extern void stub_led_set_time(int64_t us);
 
 int main(void) {
-    /* A32: the first RMT transmission fails during led_init(); NORMAL is not
+    /* A32: the first RMT transmission fails during led_init(); AUTO is not
      * marked applied (no color is emitted) and led_update() recovers it. */
     g_rmt_transmit_fail = true;
     led_init();
     CHECK(g_rmt_g == -1);                      /* no color transmitted */
 
     g_rmt_transmit_fail = false;
-    led_update();                              /* AUTO, healthy → retry NORMAL */
+    led_update();                              /* AUTO, healthy → retry AUTO */
     CHECK(g_rmt_g == 64 && g_rmt_r == 0);      /* solid green recovered */
 
     /* A31: the beacon produces two distinguishable on pulses per period. */
@@ -62,7 +62,7 @@ int main(void) {
     led_update();
     CHECK(g_rmt_g == 64);                      /* wrapped → ON1 again */
 
-    /* Back to a healthy NORMAL. */
+    /* Back to a healthy AUTO. */
     g_led_persistent_failure = false;
     led_update();
     CHECK(g_rmt_g == 64 && g_rmt_r == 0);      /* solid green */
@@ -90,16 +90,21 @@ int main(void) {
     led_update();
     CHECK(g_rmt_g == 64 && g_rmt_r == 0);      /* solid green again */
 
-    /* A32: a transient RMT failure keeps the previous state (NORMAL, green);
-     * once the peripheral recovers the MANUAL state applies (yellow). */
+    /* A32: a transient RMT failure keeps the previous state (AUTO, green);
+     * once the peripheral recovers the MANUAL state applies (blue). */
     g_led_fan_mode = FAN_MODE_MANUAL;
     g_rmt_transmit_fail = true;
     led_update();                              /* wants MANUAL, apply fails */
-    CHECK(g_rmt_r == 0 && g_rmt_g == 64);      /* still green (NORMAL) */
+    CHECK(g_rmt_r == 0 && g_rmt_g == 64);      /* still green (AUTO) */
 
     g_rmt_transmit_fail = false;
     led_update();                              /* MANUAL applies now */
-    CHECK(g_rmt_r == 64 && g_rmt_g == 64);     /* yellow (manual) */
+    CHECK(g_rmt_r == 0 && g_rmt_g == 0 && g_rmt_b == 64);   /* blue (manual) */
+
+    /* OFF shows red. */
+    g_led_fan_mode = FAN_MODE_OFF;
+    led_update();
+    CHECK(g_rmt_r == 64 && g_rmt_g == 0 && g_rmt_b == 0);   /* red (off) */
 
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

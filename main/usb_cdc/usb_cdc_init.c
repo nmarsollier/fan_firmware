@@ -128,11 +128,13 @@ bool usb_cdc_quiesce(void) {
     }
 
     /* Bounded wait for the RX task to acknowledge.  If it does not confirm, the
-     * caller must NOT uninstall TinyUSB (F47).  Each vTaskDelay(1) yields once so
-     * the RX task can run; its length is one FreeRTOS tick (pdMS_TO_TICKS(1)). */
+     * caller must NOT uninstall TinyUSB (F47).  vTaskDelay(1) blocks for one
+     * FreeRTOS tick so the lower-priority RX task is actually scheduled —
+     * pdMS_TO_TICKS(1) is 0 at the 100 Hz tick rate, and vTaskDelay(0) only
+     * yields to equal-or-higher-priority tasks, never to the RX task. */
     int spins = 0;
     while (!s_usb_quiesced && spins < 100) {
-        vTaskDelay(pdMS_TO_TICKS(1));
+        vTaskDelay(1);
         spins++;
     }
     return s_usb_quiesced;

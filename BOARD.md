@@ -62,8 +62,8 @@ constants (PWM frequency, speed ranges, AUTO duration) stay in
 | Status LED (WS2812, RMT) | GPIO48 | GPIO48 |
 | DS18B20 1-wire | — (−1) | GPIO7 |
 
-- Status LED: onboard RGB (WS2812) on GPIO48, driven via RMT (green = healthy,
-  yellow = manual fan mode, green beacon = persistent sensor fault).
+- Status LED: onboard RGB (WS2812) on GPIO48, driven via RMT (red = off,
+  green = auto, blue = manual fan mode, green beacon = persistent sensor fault).
 - USB CDC-ACM: native USB on the USB-C connector (GPIO19/20), driven by TinyUSB.
   The app serial port and the ROM-download (flashing) port share this one
   connector. GPIO19/20 are never application GPIOs.
