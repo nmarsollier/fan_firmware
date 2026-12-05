@@ -1,7 +1,7 @@
 /* Fan — fan.c — Noctua NF-A8 PWM + 12 V relay.
  *
- * Three modes: OFF, AUTO and MANUAL.  Drives the fan speed input on
- * FAN_PWM_GPIO (25 kHz LEDC) and the relay on FAN_RELAY_GPIO.  The LEDC output
+ * Three modes: OFF, AUTO and MANUAL.  Drives the fan speed input on the profile's
+ * fan_pwm_gpio (25 kHz LEDC) and the relay on the profile's relay_gpio.  The LEDC output
  * is inverted in hardware because the MOSFET that drives the fan's
  * open-collector input inverts too: writing a duty of N % makes the fan see
  * N %.
@@ -20,6 +20,7 @@
 #include <string.h>
 
 #include "config.h"
+#include "fan_profile.h"
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "esp_err.h"
@@ -97,7 +98,7 @@ static bool fan_apply_pwm(uint8_t user_speed) {
 }
 
 static bool fan_apply_relay(bool on) {
-    return gpio_set_level(FAN_RELAY_GPIO,
+    return gpio_set_level((gpio_num_t) fan_profile.hardware.relay_gpio,
                           on ? FAN_RELAY_ACTIVE_LEVEL : !FAN_RELAY_ACTIVE_LEVEL) == ESP_OK;
 }
 
@@ -136,7 +137,7 @@ void fan_init(void) {
     s_fan_mutex = xSemaphoreCreateMutexStatic(&s_fan_mutex_buffer);
 
     gpio_config_t relay = {
-        .pin_bit_mask = 1ULL << FAN_RELAY_GPIO,
+        .pin_bit_mask = 1ULL << fan_profile.hardware.relay_gpio,
         .mode = GPIO_MODE_OUTPUT,
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
@@ -155,7 +156,7 @@ void fan_init(void) {
     ESP_ERROR_CHECK(ledc_timer_config(&timer));
 
     ledc_channel_config_t chan = {
-        .gpio_num = FAN_PWM_GPIO,
+        .gpio_num = fan_profile.hardware.fan_pwm_gpio,
         .speed_mode = FAN_LEDC_SPEED_MODE,
         .channel = FAN_LEDC_CHANNEL,
         .intr_type = LEDC_INTR_DISABLE,
@@ -180,7 +181,8 @@ void fan_init(void) {
     }
 
     ESP_LOGI(TAG, "PWM GPIO %d @ 25 kHz, relay GPIO %d (active-%s)",
-             (int)FAN_PWM_GPIO, (int)FAN_RELAY_GPIO,
+             (int) fan_profile.hardware.fan_pwm_gpio,
+             (int) fan_profile.hardware.relay_gpio,
              FAN_RELAY_ACTIVE_LEVEL ? "high" : "low");
 }
 

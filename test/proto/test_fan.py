@@ -7,6 +7,7 @@ function-scoped), so no exclusive connection is held while another test opens
 the port.  The destructive RESET/BOOTLOADER cases live in test_reboot.py and are
 skipped unless FAN_ALLOW_REBOOT=1.
 """
+import os
 import time
 
 import pytest
@@ -41,6 +42,16 @@ def parse(line):
 
 def result(line):
     return int(parse(line)[2])
+
+
+def _expected_profile():
+    """The hardware profile the board should be flashed with (FAN_PROFILE env),
+    or None when unspecified.  An invalid value is an error, never silently
+    ignored.  Used only by the acceptance tests, never during flashing."""
+    profile = os.environ.get("FAN_PROFILE")
+    if profile is not None and profile not in ("bft", "stella"):
+        raise ValueError("FAN_PROFILE must be 'bft' or 'stella' (got %r)" % profile)
+    return profile
 
 
 # ── handshake / identity / session recovery ─────────────────────────
@@ -107,7 +118,16 @@ def test_capabilities(fan):
     assert name == "FAN"
     assert int(speed_min) == 1 and int(speed_max) == 100
     assert int(rpm_min) == 450 and int(rpm_max) == 2200
-    assert int(flags) & 0xF == 0xF
+    # rpm, reset and bootloader are always set; the mirror_sensor bit (1) varies
+    # with the flashed profile (D18), so it is only checked when the expected
+    # profile is given via FAN_PROFILE=bft|stella.
+    assert int(flags) & 0b1101 == 0b1101
+    assert int(flags) & ~0b1111 == 0
+    expected = _expected_profile()
+    if expected == "bft":
+        assert int(flags) == 13
+    elif expected == "stella":
+        assert int(flags) == 15
 
 
 def test_state(fan):
@@ -125,6 +145,12 @@ def test_state(fan):
     assert parts[9] in ("0", "1")        # mirror_valid
     assert parts[11] in ("0", "1")       # sensor_present
     assert int(parts[13]) >= 0           # config_rev
+    if _expected_profile() == "bft":
+        # BFT has no sensor: presence and validity are always 0, and mirror_c is
+        # the fixed placeholder (D18).
+        assert parts[9] == "0"
+        assert parts[10] == "0.00"
+        assert parts[11] == "0"
 
 
 def test_config_get(fan):

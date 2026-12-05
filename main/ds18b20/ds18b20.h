@@ -5,7 +5,9 @@
 #include "esp_err.h"
 
 /*
- * DS18B20 mirror-temperature sensor on a dedicated 1-wire GPIO (DS18B20_GPIO).
+ * DS18B20 mirror-temperature sensor on a dedicated 1-wire GPIO
+ * (fan_profile.hardware.ds18b20_gpio, only when the profile declares
+ * has_temperature_sensor — D18).
  *
  * The sensor is **optional** (D15): the fan works identically without one.  It
  * is read with a non-blocking state machine so the runtime loop never stalls on

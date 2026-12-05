@@ -34,9 +34,12 @@ idf_component_register(
         "runtime/runtime_setup.c"
         "runtime/runtime_loop.c"
 
+        ${FAN_PROFILE_SRC}
+
         INCLUDE_DIRS
         "."
         "config"
+        "profiles"
         "led"
         "ds18b20"
         "fan"

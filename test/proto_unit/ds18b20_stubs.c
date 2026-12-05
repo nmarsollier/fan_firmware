@@ -21,11 +21,17 @@ int g_onewire_write_result = 0;     /* 0 = OK */
 int g_onewire_read_result = 0;      /* 0 = OK */
 uint8_t g_scratchpad[9] = { 0 };    /* returned by read_bytes */
 
+int g_onewire_new_calls = 0;
+int g_onewire_reset_calls = 0;
+int g_onewire_write_calls = 0;
+int g_onewire_read_calls = 0;
+
 esp_err_t onewire_new_bus_rmt(const onewire_bus_config_t *bus_config,
                               const onewire_bus_rmt_config_t *rmt_config,
                               onewire_bus_handle_t *ret_bus) {
     (void) bus_config;
     (void) rmt_config;
+    g_onewire_new_calls++;
     if (g_onewire_new_fail) {
         return -1;
     }
@@ -37,6 +43,7 @@ esp_err_t onewire_new_bus_rmt(const onewire_bus_config_t *bus_config,
 
 esp_err_t onewire_bus_reset(onewire_bus_handle_t bus) {
     (void) bus;
+    g_onewire_reset_calls++;
     return g_onewire_reset_result;
 }
 
@@ -44,11 +51,13 @@ esp_err_t onewire_bus_write_bytes(onewire_bus_handle_t bus, const uint8_t *tx_da
     (void) bus;
     (void) tx_data;
     (void) tx_data_size;
+    g_onewire_write_calls++;
     return g_onewire_write_result;
 }
 
 esp_err_t onewire_bus_read_bytes(onewire_bus_handle_t bus, uint8_t *rx_buf, size_t rx_buf_size) {
     (void) bus;
+    g_onewire_read_calls++;
     if (g_onewire_read_result != 0) {
         return g_onewire_read_result;
     }

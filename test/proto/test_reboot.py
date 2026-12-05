@@ -6,7 +6,7 @@ FAN_ALLOW_REBOOT=1 is set.  Each test opens its own connection and leaves the
 board in a stable state for the next one: the RESET tests wait for the reboot to
 complete, so they do not depend on pytest order.  BOOTLOADER is terminal (it
 leaves the board in ROM), so a test that finds no CSV fan skips rather than
-fails; recover the board with `make flash-download`.
+fails; recover the board with `make flash-download PROFILE=<bft|stella>`.
 """
 import os
 import sys
@@ -35,7 +35,7 @@ def _connect():
     except (OSError, client.LineError):
         c.close()
         pytest.skip("no CSV fan on %s (board may be in ROM); recover with "
-                    "make flash-download" % ports[0])
+                    "make flash-download PROFILE=<bft|stella>" % ports[0])
     if (h["result"] != 0 or h["proto"] != client.PROTO_VERSION
             or h["device_type"] != client.DEVICE_TYPE_ACCESSORIES
             or h["device_id"] != client.DEVICE_ID_FAN):
@@ -85,13 +85,7 @@ def test_busy_and_replay():
 
 @skip_reboot
 def test_bootloader_ack_then_rom():
-    c, _, port = _connect()
-    # Capture the physical identity before BOOTLOADER, exactly as `make flash`
-    # does (F44): the port disappears as soon as the board re-enumerates.
-    location = flash.port_location(port)
-    if location is None:
-        c.close()
-        pytest.skip("no USB location metadata; cannot verify ROM continuity")
+    c, _, _ = _connect()
     try:
         assert _result(c.request(7)) == 0
     finally:
@@ -99,8 +93,10 @@ def test_bootloader_ack_then_rom():
             c.close()
         except OSError:
             pass
-    # The board enters ROM download mode; verify the ROM actually appears (F45)
-    # through the same continuity check the flashing script uses.
-    rom_port = flash.wait_for_rom(port, location, timeout=15)
+    # The board enters ROM download mode; verify the ROM actually appears (D19:
+    # no physical-identity continuity check — just the single connected port).
+    rom_port = flash.wait_for_rom(timeout=15)
     assert rom_port
-    # The board is now in ROM, not CSV: recover with `make flash-download`.
+    # The board is now in ROM, not CSV: recover with
+    # `make flash-download PROFILE=<bft|stella>`.
+

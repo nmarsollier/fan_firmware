@@ -1,8 +1,9 @@
-"""No-hardware unit tests for scripts/flash.py (F42/F44).
+"""No-hardware unit tests for scripts/flash.py (F42 + D19).
 
-Covers strict handshake validation, the full `wait_for_rom` physical-identity
-flow (not just a port-resolution helper), and the flashing entrypoint's capture
-of the board location before any BOOTLOADER is sent.  Uses the in-memory
+Covers the CSV flashing flow (handshake → BOOTLOADER → ACK), the ROM wait, and
+the build/flash profile propagation.  Per D19, the script does NOT verify device
+identity or firmware compatibility: any CSV device that answers the handshake is
+flashed, and the ROM is simply the single connected port.  Uses the in-memory
 serial/port doubles from fakes.py; no board or serial port is required.
 """
 import os
@@ -20,94 +21,61 @@ import flash
 from fakes import FakeSerial, PartialWriteSerial, DisconnectingSerial
 
 HANDSHAKE_OK = b"0,1,0,2,1,fan,0.1.0,1234\n"
+HANDSHAKE_OTHER_DEVICE = b"0,1,0,2,0,eaf,9.9.9,7\n"   # a mount/eaf, not a fan
 BOOTLOADER_ACK = b"7,2,0\n"
 
 
-class _Port:
-    def __init__(self, device, location):
-        self.device = device
-        self.location = location
-
-
-class TestPortLocation(unittest.TestCase):
-    def test_location_found(self):
-        with mock.patch("serial.tools.list_ports.comports",
-                        return_value=[_Port("/dev/cu.usbmodem1", "loc1")]):
-            self.assertEqual(flash.port_location("/dev/cu.usbmodem1"), "loc1")
-
-    def test_location_absent(self):
-        with mock.patch("serial.tools.list_ports.comports", return_value=[]):
-            self.assertIsNone(flash.port_location("/dev/cu.usbmodem1"))
-
-
 class TestWaitForRom(unittest.TestCase):
-    """Full `wait_for_rom` flow: physical-identity continuity is re-validated on
-    every probe and immediately before flashing, and the explicit --download
-    path strictly respects the selected port."""
+    """D19: wait_for_rom() just probes the single connected port, with no physical
+    identity or location check."""
 
-    def test_original_rom_ready(self):
+    def test_single_port_rom_ready(self):
         with mock.patch("flash.list_ports", return_value=["/dev/a"]), \
-             mock.patch("flash.port_location", return_value="loc1"), \
              mock.patch("flash.probe_rom", return_value=(True, "mac: 00:11")), \
              mock.patch("time.monotonic", return_value=0.0), \
              mock.patch("time.sleep"):
-            self.assertEqual(flash.wait_for_rom("/dev/a", "loc1", timeout=1), "/dev/a")
+            self.assertEqual(flash.wait_for_rom(timeout=1), "/dev/a")
+
+    def test_explicit_port_preferred(self):
+        # The operator-named port is probed even when it is the listed port.
+        with mock.patch("flash.list_ports", return_value=["/dev/a"]), \
+             mock.patch("flash.probe_rom", return_value=(True, "mac: 00:11")), \
+             mock.patch("time.monotonic", return_value=0.0), \
+             mock.patch("time.sleep"):
+            self.assertEqual(flash.wait_for_rom(explicit="/dev/a", timeout=1), "/dev/a")
 
     def test_reenumeration_finds_rom(self):
         ports = iter([["/dev/a"], ["/dev/b"]])
         probes = iter([(False, "still cdc"), (True, "mac: 00:11")])
         with mock.patch("flash.list_ports", side_effect=lambda: next(ports)), \
-             mock.patch("flash.port_location", return_value="loc1"), \
              mock.patch("flash.probe_rom", side_effect=lambda p, t: next(probes)), \
              mock.patch("time.monotonic", return_value=0.0), \
              mock.patch("time.sleep"):
-            self.assertEqual(flash.wait_for_rom("/dev/a", "loc1", timeout=5), "/dev/b")
+            self.assertEqual(flash.wait_for_rom(timeout=5), "/dev/b")
 
-    def test_transient_first_probe_failure(self):
+    def test_transient_probe_failure(self):
         probes = iter([(False, "sync failed"), (True, "mac: 00:11")])
         with mock.patch("flash.list_ports", return_value=["/dev/a"]), \
-             mock.patch("flash.port_location", return_value="loc1"), \
              mock.patch("flash.probe_rom", side_effect=lambda p, t: next(probes)), \
              mock.patch("time.monotonic", return_value=0.0), \
              mock.patch("time.sleep"):
-            self.assertEqual(flash.wait_for_rom("/dev/a", "loc1", timeout=5), "/dev/a")
+            self.assertEqual(flash.wait_for_rom(timeout=5), "/dev/a")
 
-    def test_second_device_appears(self):
+    def test_multiple_ports_abort(self):
         with mock.patch("flash.list_ports", return_value=["/dev/a", "/dev/b"]), \
              mock.patch("flash.probe_rom") as probe, \
              mock.patch("time.monotonic", return_value=0.0):
             with self.assertRaises(flash.FlashError):
-                flash.wait_for_rom("/dev/a", "loc1", timeout=1)
+                flash.wait_for_rom(timeout=1)
             probe.assert_not_called()
 
-    def test_same_name_reused_different_location(self):
-        # The same port name reappears at a different physical location — it is
-        # a different device and must never be probed or flashed.
-        with mock.patch("flash.list_ports", return_value=["/dev/a"]), \
-             mock.patch("flash.port_location", return_value="loc2"), \
-             mock.patch("flash.probe_rom") as probe, \
-             mock.patch("time.monotonic", return_value=0.0):
-            with self.assertRaises(flash.FlashError):
-                flash.wait_for_rom("/dev/a", "loc1", timeout=1)
-            probe.assert_not_called()
-
-    def test_download_respects_selected_port(self):
-        # Explicit --download without location: the selected port is probed.
-        with mock.patch("flash.list_ports", return_value=["/dev/a"]), \
-             mock.patch("flash.probe_rom", return_value=(True, "mac")), \
-             mock.patch("time.monotonic", return_value=0.0), \
+    def test_timeout(self):
+        t = iter([0.0, 20.0])
+        with mock.patch("flash.list_ports", return_value=[]), \
+             mock.patch("time.monotonic", side_effect=lambda: next(t)), \
              mock.patch("time.sleep"):
-            self.assertEqual(flash.wait_for_rom("/dev/a", None, timeout=1), "/dev/a")
-
-    def test_download_refuses_other_port(self):
-        # The explicitly-selected port disappeared and a different single port
-        # appeared — it must not be guessed or probed.
-        with mock.patch("flash.list_ports", return_value=["/dev/b"]), \
-             mock.patch("flash.probe_rom") as probe, \
-             mock.patch("time.monotonic", return_value=0.0):
             with self.assertRaises(flash.FlashError):
-                flash.wait_for_rom("/dev/a", None, timeout=1)
-            probe.assert_not_called()
+                flash.wait_for_rom(timeout=15)
 
 
 class TestSendBootloaderCsv(unittest.TestCase):
@@ -121,32 +89,20 @@ class TestSendBootloaderCsv(unittest.TestCase):
         self.assertIn(b"0,1,2\n", fake.written)
         self.assertIn(b"7,2\n", fake.written)
 
-    def test_rejects_wrong_device_id(self):
-        fake = FakeSerial(b"0,1,0,2,1,eaf,0.1.0,1234\n")
-        with self.assertRaises(flash.FlashError):
-            self._call(fake)
-        self.assertNotIn(b"7,2\n", fake.written)
+    def test_any_device_flashed(self):
+        # D19: the identity fields are not used to authorize flashing — a mount/
+        # EAF handshake is flashed exactly like a fan's.
+        fake = FakeSerial(HANDSHAKE_OTHER_DEVICE + BOOTLOADER_ACK)
+        self._call(fake)
+        self.assertIn(b"7,2\n", fake.written)
 
-    def test_rejects_wrong_device_type(self):
-        fake = FakeSerial(b"0,1,0,2,0,fan,0.1.0,1234\n")
-        with self.assertRaises(flash.FlashError):
-            self._call(fake)
-        self.assertNotIn(b"7,2\n", fake.written)
-
-    def test_rejects_unexpected_proto(self):
-        # A success handshake at an unexpected protocol version must not proceed.
-        fake = FakeSerial(b"0,1,0,999,1,fan,0.1.0,1234\n")
-        with self.assertRaises(flash.FlashError):
-            self._call(fake)
-        self.assertNotIn(b"7,2\n", fake.written)
-
-    def test_rejects_incompatible_handshake(self):
+    def test_incompatible_handshake_rejected(self):
         fake = FakeSerial(b"0,1,3,2\n")
         with self.assertRaises(flash.FlashError):
             self._call(fake)
         self.assertNotIn(b"7,2\n", fake.written)
 
-    def test_rejects_handshake_error(self):
+    def test_handshake_error_rejected(self):
         fake = FakeSerial(b"0,1,1\n")
         with self.assertRaises(flash.FlashError):
             self._call(fake)
@@ -176,16 +132,25 @@ class TestSendBootloaderCsv(unittest.TestCase):
 
 
 class TestMain(unittest.TestCase):
-    def test_aborts_without_location(self):
-        # The board location is captured before any BOOTLOADER; without it the
-        # non-download path aborts and never contacts the device.
-        with mock.patch("flash.subprocess.call", return_value=0), \
-             mock.patch("flash.pick_port", return_value="/dev/a"), \
-             mock.patch("flash.port_location", return_value=None), \
-             mock.patch("flash.send_bootloader_csv") as sender, \
-             mock.patch("flash.send_bootloader_json"):
+    def test_missing_profile_rejected(self):
+        with mock.patch("flash.subprocess.call") as call:
             self.assertEqual(flash.main(["/dev/a"]), 1)
-            sender.assert_not_called()
+            call.assert_not_called()
+
+    def test_invalid_profile_rejected(self):
+        with self.assertRaises(SystemExit):
+            flash.main(["--profile", "standard", "/dev/a"])
+
+    def test_build_and_flash_propagate_profile(self):
+        calls = []
+        with mock.patch("flash.subprocess.call",
+                        side_effect=lambda argv: (calls.append(list(argv)), 0)[1]), \
+             mock.patch("flash.pick_port", return_value="/dev/a"), \
+             mock.patch("flash.send_bootloader_csv"), \
+             mock.patch("flash.wait_for_rom", return_value="/dev/a"):
+            self.assertEqual(flash.main(["--profile", "stella", "/dev/a"]), 0)
+        self.assertEqual(calls[0], ["idf.py", "-D", "FAN_PROFILE=stella", "build"])
+        self.assertEqual(calls[1], ["idf.py", "-D", "FAN_PROFILE=stella", "-p", "/dev/a", "flash"])
 
 
 if __name__ == "__main__":

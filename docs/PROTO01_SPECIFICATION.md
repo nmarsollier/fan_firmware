@@ -297,8 +297,9 @@ Response (success): `1,<id>,0,` then, in order:
   (§6.2). The Alpaca RPM telemetry range is `0..rpm_max`, derived from these
   capabilities (D6): current maximum 2200; the RPM remains a theoretical estimate.
 - `flags` — bitfield, LSB first: bit 0 `rpm` (RPM reported — theoretical until the
-  tachometer is wired), bit 1 `mirror_sensor` (the **optional** DS18B20 is
-  supported, D15), bit 2 `reset`, bit 3 `bootloader`.
+  tachometer is wired), bit 1 `mirror_sensor` (the board profile declares a
+  DS18B20, `fan_profile.hardware.has_temperature_sensor` — D15/D18), bit 2
+  `reset`, bit 3 `bootloader`.
 
 Identity is in the handshake (§5), not repeated here. The former JSON `fan.mode`
 string list and `sensors.mirror` string are **removed**: the mode enum is §7.2 and
@@ -778,21 +779,18 @@ and the gateway build. Required coverage:
 
 ### 14.1 CSV flashing (normal, post-migration) — `make flash`
 
-`scripts/flash.py` performs, in order:
+`scripts/flash.py` performs, in order (D19 — no identity verification):
 
-1. **HANDSHAKE** — send `0,<id>,2\n`; read `0,<id>,0,2,<device_type>,<device_id>,<fw>,<boot_id>`.
-2. **Identity validation** — accept only `device_type=1` and `device_id="fan"`;
-   refuse otherwise (never send BOOTLOADER to an EAF/AMB/mount).
-3. **BOOTLOADER** — send `7,<id2>\n` with a non-zero correlated `id2`; wait for
+1. **HANDSHAKE** — send `0,<id>,2\n`; read the response.  The handshake only opens
+   the session so BOOTLOADER can be sent; the identity fields (`device_type`,
+   `device_id`, `firmware_version`, `boot_id`) are **not** used to authorize the
+   flash (D19).
+2. **BOOTLOADER** — send `7,<id2>\n` with a non-zero correlated `id2`; wait for
    `7,<id2>,0\n` (the ACK). The firmware writes and flushes the ACK **before** the
    200 ms download-mode transition (§14.3).
-4. **Wait for ROM** and flash.  The script captures the board's USB location
-   **before** sending `BOOTLOADER` (the port disappears as soon as the board
-   re-enumerates), then on every probe re-validates that the candidate port is
-   at that same physical location — a reused port name is never mistaken for the
-   same board (F44).  If the location cannot be determined or the topology is
-   ambiguous, it aborts and requires the explicit `flash-download`.  Otherwise
-   `wait_for_rom`/`probe_rom` → `idf.py flash`.
+3. **Wait for ROM** and flash — the script probes the single connected port
+   (`wait_for_rom`/`probe_rom`) and then `idf.py -D FAN_PROFILE=<profile> flash`.
+   No USB location, serial number or other physical identity is checked (D19).
 
 ### 14.2 Legacy first update (one-time, separate — no automatic fallback)
 
@@ -803,17 +801,13 @@ fallback inside the normal `make flash` flow:
 1. **Select the legacy path explicitly** (e.g. a dedicated script mode or a
    documented manual step), targeted at a known-JSON board — never inferred by
    "try CSV, then JSON" inside the normal flow.
-2. Send the JSON `capabilities` frame (length-prefixed); validate
-   `device_type="accessories"` and `device_id="fan"` (identity is validated **in
-   this workflow too**).
-3. Send the JSON `action/device/bootloader` (the current `send_bootloader`); wait
-   for its `{ok:true, data:{status:"accepted"}}` ACK.
-4. Wait for the ROM and flash the CSV firmware (`idf.py flash`).
+2. Send the JSON `action/device/bootloader` (length-prefixed); wait for its
+   `{ok:true, data:{status:"accepted"}}` ACK.  No identity validation is
+   performed (D19).
+3. Wait for the ROM and flash the CSV firmware (`idf.py flash`).
 
 After the first flash the board is CSV, and all subsequent `make flash` use §14.1.
-No firmware build ever speaks two protocols; only the host script understands both,
-and it never falls back to a side-effecting BOOTLOADER without first validating
-identity in that protocol.
+No firmware build ever speaks two protocols; only the host script understands both.
 
 ### 14.3 RESET / BOOTLOADER scheduling, ACK and pending-action (F11, F12, F21, F22, F23)
 
@@ -947,6 +941,26 @@ These are **final contracts**; implementation follows them without re-litigating
 - **D15 — optional sensor.** The DS18B20 is optional; a board without one works
   normally.  Absence is never a fault by itself; the sensor never influences the
   AUTO policy; detection state is RAM-only.
+- **D16 — build-time hardware profiles.** One codebase, exactly one hardware
+  profile selected at build time (this supersedes the earlier no-build-variant
+  restriction).  Business code reads `fan_profile` and never branches on profile
+  names.  Selection is `idf.py -D FAN_PROFILE=<id>` or the `FAN_PROFILE`
+  environment variable; a missing or unknown profile is a build error.
+- **D17 — profile-owned GPIO assignments.** The GPIO numbers (fan PWM, relay,
+  button, LED, DS18B20) live in the hardware profile, not in `config.h`.
+  Functional constants common to all variants stay in `config.h`.
+- **D18 — profile-defined sensor availability.** `has_temperature_sensor` is the
+  build-time physical configuration, distinct from the runtime detection state.
+  When false the board never brings up OneWire, never probes or acquires, never
+  declares `mirror_sensor`, and reports `sensor_present=0, mirror_valid=0,
+  mirror_c=0.00`.  This refines D10, D11 and D15.
+- **D19 — flashing policy.** Only one ESP32 is connected during firmware
+  flashing; selecting the correct firmware and hardware profile is entirely the
+  operator's responsibility.  The flashing tooling does not verify device
+  identity, installed-firmware compatibility or profile/hardware match — it only
+  performs the operations needed to flash the connected board.  This supersedes
+  the earlier physical-identity requirements during flashing (F44 and the related
+  F39/F43 restrictions); PROTO01 validation is unchanged for normal use.
 
 The approved command catalog:
 
@@ -971,6 +985,12 @@ Approved catalog: `0 HANDSHAKE`, `1 CAPABILITIES`, `2 STATE`, `3 CONFIG_GET`
 `device_id="fan"`. Only HANDSHAKE and RESET share the complete structure with
 MOUNT. Result codes reused: `0,1,2,3,13,18` plus `20 BUSY`. Technical corrections
 F11–F25 are folded into §6.2.1, §8, §9, §10, §12, §14.2–14.3 and §15.
+
+Build-time hardware profiles select the GPIO assignment and the sensor
+availability: `bft` (hardware without a DS18B20) and `stella` (hardware with the
+DS18B20 on GPIO 7) — D16/D17/D18. The CAPABILITIES `mirror_sensor` flag is the
+only wire field that varies between them (`bft` → flags `13`, `stella` → flags
+`15`); the identity, catalog, arities and result codes are identical.
 
 **Remaining genuinely unresolved technical items:**
 

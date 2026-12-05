@@ -1,7 +1,7 @@
 # FAN firmware — acceptance and audit traceability
 
 Reference for the owner's final acceptance. It consolidates the product
-description, the physical acceptance procedure, the D1–D15 decisions and the
+description, the physical acceptance procedure, the D1–D19 decisions and the
 F/A audit resolution matrix. The wire contract stays in
 [`PROTO01_SPECIFICATION.md`](PROTO01_SPECIFICATION.md); the hardware facts stay
 in [`../BOARD.md`](../BOARD.md); the entry point is [`../README.md`](../README.md).
@@ -11,8 +11,9 @@ in [`../BOARD.md`](../BOARD.md); the entry point is [`../README.md`](../README.m
 FAN is an **autonomous** primary-mirror fan controller for a Newtonian
 telescope, on an ESP32-S3. USB and the DS18B20 are **optional** features: the
 fan, the button, the AUTO timing and the LED work with no PC, no USB and no
-sensor (D13). The same firmware serves both hardware variants — with and without
-the DS18B20 (D15).
+sensor (D13). One codebase builds **two hardware profiles** selected at build
+time (D16): `bft` (hardware without a DS18B20) and `stella` (hardware with the
+DS18B20, optional at runtime — D15/D18).
 
 - Boot in **AUTO**.
 - AUTO runs **100 % PWM** (user speed 100) for the first 45 minutes after
@@ -32,16 +33,16 @@ the DS18B20 (D15).
 ```sh
 # Firmware (ESP-IDF v6.0.1, idf.py from the export.sh below)
 source "$HOME/.espressif/v6.0.1/esp-idf/export.sh"
-idf.py build               # clean: idf.py fullclean && idf.py build
+idf.py -D FAN_PROFILE=bft build      # or -D FAN_PROFILE=stella (clean: idf.py fullclean && …)
 
 # Host C tests (no ESP-IDF, no hardware)
-cd test/proto_unit && make clean && make test
+cd test/proto_unit && make clean && make test PROFILE=bft      # or PROFILE=stella
 
 # Python no-hardware tests (pyserial + pytest required)
 cd test/proto && python3 -m pytest -q test_csv_proto.py test_flash.py test_client.py
 
-# Physical CDC tests (one fan board; see test/proto/README.md)
-cd test/proto && python3 -m pytest -q test_fan.py
+# Physical CDC tests (one fan board; FAN_PROFILE=bft|stella checks CAPABILITIES)
+cd test/proto && FAN_PROFILE=bft python3 -m pytest -q test_fan.py
 ```
 
 Tool versions used for the reported results: ESP-IDF v6.0.1 (idf.py),
@@ -74,13 +75,16 @@ and a re-flash afterwards).
    `boot_id` after reconnect (destructive).
 8. **BOOTLOADER / ROM** — with authorization, run
    `test_reboot.py::test_bootloader_ack_then_rom`: ACK then ROM detection
-   (destructive). Recover with `make flash-download`.
-9. **Safe flashing** — `make flash` (normal CSV), `make flash-legacy` (one-time
-   JSON migration), `make flash-download` (explicit ROM). See `README.md`.
+   (destructive). Recover with `make flash-download PROFILE=<bft|stella>`.
+9. **Safe flashing** — `make flash PROFILE=<bft|stella>` (normal CSV),
+   `make flash-legacy PROFILE=<bft|stella>` (one-time JSON migration),
+   `make flash-download PROFILE=<bft|stella>` (explicit ROM). See `README.md`.
+   Flashing does not verify device identity or profile/hardware match (D19): the
+   operator selects the correct firmware and profile.
 
 Only steps 7–9 are destructive and require authorization.
 
-## 4. D1–D15 compliance matrix
+## 4. D1–D19 compliance matrix
 
 | D | Contract | Implemented in |
 |---|---|---|
@@ -99,16 +103,47 @@ Only steps 7–9 are destructive and require authorization.
 | D13 | standalone operation, no leases | `main.c`, `runtime_setup.c` |
 | D14 | default manual speed 60 | `config.h`, `fan.c` |
 | D15 | optional sensor | `ds18b20_init.c`, `runtime_setup.c` |
+| D16 | build-time hardware profiles | `CMakeLists.txt`, `main/profiles/*` |
+| D17 | profile-owned GPIO assignments | `fan_profile.h`, `config.h` |
+| D18 | profile-defined sensor availability | `fan_profile.h`, `ds18b20_init.c`, `proto_capabilities.c` |
+| D19 | flashing policy — one ESP32, operator selects firmware/profile, no identity check | `scripts/flash.py`, `CLAUDE.md` |
 
-## 5. F/A audit resolution matrix
+## 5. Hardware profiles
+
+One codebase, two build-time profiles (D16). GPIO assignments are profile-owned
+(D17); sensor availability is profile-defined (D18).
+
+| Profile | Hardware | fan PWM | relay | button | LED | DS18B20 |
+|---|---|---|---|---|---|---|
+| `bft` | without temperature sensor | 1 | 8 | 3 | 48 | −1 |
+| `stella` | with DS18B20 | 1 | 8 | 3 | 48 | 7 |
+
+Build selection is mandatory (a missing/unknown profile is a build error):
+
+```sh
+idf.py -D FAN_PROFILE=bft build
+idf.py -D FAN_PROFILE=stella build
+FAN_PROFILE=stella idf.py build                  # or via the environment
+make build PROFILE=bft                           # Makefile build target
+make flash PROFILE=bft                           # flashing forwards the profile
+make -C test/proto_unit test PROFILE=bft         # host tests, per profile
+```
+
+The only wire difference is the CAPABILITIES `mirror_sensor` flag (`bft` → flags
+`13`, `stella` → flags `15`); identity, catalog, arities and result codes are
+identical. Adding a new board means adding a `profile_<id>.c`, listing its id in
+the top-level `CMakeLists.txt`, and running `test_profile` for it.
+
+## 6. F/A audit resolution matrix
 
 Status legend: **R** = resolved (code + host test), **P** = pending physical
-validation only (resolved in code/tests, needs the board).
+validation only (resolved in code/tests, needs the board), **S** = superseded by
+a later owner decision (D19).
 
 | Finding | Status | Resolution (file:function) | Regression test | Physical validation |
 |---|---|---|---|---|
 | F42 strict host validation | R | `scripts/csv_proto.py`, `scripts/flash.py` | `test/proto/test_csv_proto.py`, `test_flash.py` | — |
-| F44 physical USB identity | R | `scripts/flash.py:wait_for_rom` | `test/proto/test_flash.py` | — |
+| F44 physical USB identity | S — superseded by D19 | — | — | — |
 | F45 CDC suite lifecycle | R | `test/proto/test_fan.py`, `test_reboot.py` | same | P (RESET/BOOTLOADER) |
 | F46 cmd/id correlation | R | `test/proto/client.py:request` | `test_client.py` | — |
 | F47 quiesce-before-uninstall | R | `main/usb_cdc/usb_cdc_init.c:usb_cdc_quiesce` | `test_usb_cdc_conn` | P (real reboot) |
@@ -121,9 +156,12 @@ validation only (resolved in code/tests, needs the board).
 
 The earlier audit findings (A03–A25, A33 and F11–F25) are documented inline in
 the affected sources and in `PROTO01_SPECIFICATION.md`; they are covered by the
-existing host C suites and the wire-contract test in `test_dispatch.c`.
+existing host C suites and the wire-contract test in `test_dispatch.c`.  The
+physical-identity and firmware-compatibility checks formerly associated with
+flashing (F44, and the related F39/F43 restrictions) are superseded by D19 and
+are no longer part of the flashing contract.
 
-## 6. Remaining limitations (physical validation required)
+## 7. Remaining limitations (physical validation required)
 
 1. `pdMS_TO_TICKS(1)` resolves to **0** at `CONFIG_FREERTOS_HZ=100`
    (`sdkconfig`). `vTaskDelay(0)` still forces a reschedule, so the quiesce

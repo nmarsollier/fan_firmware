@@ -2,8 +2,8 @@
 
 `FakeSerial` mimics the small surface of `serial.Serial` that the flashing
 script and the CDC client use (`read`, `write`, `reset_input_buffer`, `close`
-and the context-manager protocol), so the F42/F44 validation is exercised
-without a serial port or a board.
+and the context-manager protocol), so the CSV validation is exercised without a
+serial port or a board.
 """
 import time
 

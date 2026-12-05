@@ -49,12 +49,22 @@ Broken-out GPIOs: GP1–GP13 (plus UART0 TX/RX). The native USB D+/D- pins
 
 ## Firmware relevance
 
+GPIO assignments live in the build-time hardware profiles
+(`main/profiles/profile_*.c`, selected with `FAN_PROFILE`) — D17. Functional
+constants (PWM frequency, speed ranges, AUTO duration) stay in
+`main/config/config.h`.
+
+| Function | `bft` | `stella` |
+|---|---|---|
+| Fan PWM (25 kHz, open-drain N-MOSFET) | GPIO1 | GPIO1 |
+| Fan 12 V relay enable | GPIO8 | GPIO8 |
+| Fan-mode button (push-to-GND, active-low) | GPIO3 | GPIO3 |
+| Status LED (WS2812, RMT) | GPIO48 | GPIO48 |
+| DS18B20 1-wire | — (−1) | GPIO7 |
+
 - Status LED: onboard RGB (WS2812) on GPIO48, driven via RMT (green = healthy,
-  yellow = manual fan mode, green beacon = fault).
-- Fan PWM: GPIO1 (25 kHz through an open-drain N-MOSFET); fan 12 V relay enable:
-  GPIO8.
-- Fan-mode button: GPIO3 (push-to-GND, active-low); DS18B20 1-wire: GPIO7.
+  yellow = manual fan mode, green beacon = persistent sensor fault).
 - USB CDC-ACM: native USB on the USB-C connector (GPIO19/20), driven by TinyUSB.
   The app serial port and the ROM-download (flashing) port share this one
-  connector.
+  connector. GPIO19/20 are never application GPIOs.
 - Flash size: 4 MB → `CONFIG_ESPTOOLPY_FLASHSIZE="4MB"`.

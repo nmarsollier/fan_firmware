@@ -88,3 +88,9 @@ cmake-build-release/
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Host C test executables (build artifacts, one per profile) — the .c sources
+# are re-included so only the compiled binaries are ignored.
+test/proto_unit/test_*
+!test/proto_unit/test_*.c
+!test/proto_unit/test_*.h

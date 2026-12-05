@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "esp_system.h"
+#include "fan_profile.h"
 #include "proto_internal.h"
 
 static int g_checks = 0;
@@ -442,13 +443,29 @@ static void test_conn_pending_stops_dispatch(void) {
 
 /* ── response count and order ──────────────────────────────────── */
 
+/* Capability flags: rpm, reset, bootloader always; mirror_sensor only when the
+ * profile declares a temperature sensor (D18). */
+static int expected_flags(void) {
+    int flags = (1 << 0) | (1 << 2) | (1 << 3);
+    if (fan_profile.hardware.has_temperature_sensor) {
+        flags |= (1 << 1);
+    }
+    return flags;
+}
+
+static const char *capabilities_expected(void) {
+    static char buf[64];
+    snprintf(buf, sizeof(buf), "1,2,0,FAN,1,100,450,2200,%d\n", expected_flags());
+    return buf;
+}
+
 static void test_response_order(void) {
     reset_session();
     const char *batch = "0,1,2\n1,2\n2,3\n";
     proto_feed((const uint8_t *) batch, strlen(batch));
     CHECK(stub_response_count() == 3);
     CHECK(strcmp(stub_response_at(0), "0,1,0,2,1,fan,0.1.0,3735928559\n") == 0);
-    CHECK(strcmp(stub_response_at(1), "1,2,0,FAN,1,100,450,2200,15\n") == 0);
+    CHECK(strcmp(stub_response_at(1), capabilities_expected()) == 0);
     CHECK(strcmp(stub_response_at(2), "2,3,0,3735928559,1,1,100,60,2200,1,22.50,1,0,0,0\n") == 0);
 }
 
@@ -461,8 +478,6 @@ typedef struct {
 } wire_case_t;
 
 static const wire_case_t k_wire_cases[] = {
-    { "CAPABILITIES", "1,2\n",
-      "1,2,0,FAN,1,100,450,2200,15\n" },
     { "STATE", "2,2\n",
       "2,2,0,3735928559,1,1,100,60,2200,1,22.50,1,0,0,0\n" },
     { "CONFIG_GET", "3,2\n",
@@ -485,6 +500,20 @@ static void test_wire_contract(void) {
         }
         g_checks++;
     }
+}
+
+/* CAPABILITIES has one profile-dependent field (the mirror_sensor flag), so it
+ * is asserted semantically rather than with an exact string (D18). */
+static void test_capabilities(void) {
+    reset_session();
+    proto_feed((const uint8_t *) "0,1,2\n", 6); /* handshake */
+    const char *line = send("1,2\n");
+    int flags = 0;
+    CHECK(sscanf(line, "1,2,0,FAN,1,100,450,2200,%d", &flags) == 1);
+    CHECK((flags & (1 << 0)) != 0);  /* rpm */
+    CHECK((flags & (1 << 2)) != 0);  /* reset */
+    CHECK((flags & (1 << 3)) != 0);  /* bootloader */
+    CHECK(((flags & (1 << 1)) != 0) == fan_profile.hardware.has_temperature_sensor);
 }
 
 int main(void) {
@@ -523,6 +552,7 @@ int main(void) {
     test_conn_pending_stops_dispatch();
     test_response_order();
     test_wire_contract();
+    test_capabilities();
 
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

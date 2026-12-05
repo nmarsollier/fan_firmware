@@ -1,8 +1,11 @@
 /*
- * DS18B20 state-machine unit tests — init (presence/absence), non-blocking
- * conversion, redetection (D10), loss and recovery (D11), over the real
- * ds18b20_init.c + ds18b20_read.c + ds18b20_parse.c with the 1-wire bus,
- * FreeRTOS and esp_timer stubbed.  No hardware.
+ * DS18B20 state-machine unit tests — profile-aware.
+ *
+ * Standard profile (no sensor): ds18b20_init()/update() never touch OneWire and
+ * report a permanently absent sensor (D18).
+ * Temperature profile: init/absence, non-blocking conversion, redetection (D10),
+ * loss and recovery (D11), over the real ds18b20_init.c + ds18b20_read.c +
+ * ds18b20_parse.c with the 1-wire bus, FreeRTOS and esp_timer stubbed.
  */
 #include <stdio.h>
 #include <stdint.h>
@@ -10,6 +13,7 @@
 #include <stdbool.h>
 
 #include "ds18b20.h"
+#include "fan_profile.h"
 #include "onewire_crc.h"
 
 static int g_checks = 0;
@@ -27,6 +31,8 @@ extern bool g_onewire_new_fail;
 extern int g_onewire_reset_result;
 extern int g_onewire_write_result;
 extern int g_onewire_read_result;
+extern int g_onewire_new_calls, g_onewire_reset_calls;
+extern int g_onewire_write_calls, g_onewire_read_calls;
 extern uint8_t g_scratchpad[9];
 extern void stub_ds18b20_set_time(int64_t us);
 
@@ -38,7 +44,34 @@ static void set_scratchpad_valid(void) {
 }
 
 int main(void) {
-    /* D15: absence at boot is not fatal, and the sensor is not detected. */
+    if (!fan_profile.hardware.has_temperature_sensor) {
+        /* D18: the board has no sensor — OneWire is never brought up or touched,
+         * and the sensor reads as permanently absent. */
+        CHECK(ds18b20_init() == 0);
+        CHECK(!ds18b20_is_present());
+        CHECK(!ds18b20_reading_valid());
+        CHECK(ds18b20_get_temperature_c() == 0.0f);
+        CHECK(!ds18b20_persistent_failure());
+
+        CHECK(g_onewire_new_calls == 0);
+        CHECK(g_onewire_reset_calls == 0);
+        CHECK(g_onewire_write_calls == 0);
+        CHECK(g_onewire_read_calls == 0);
+
+        for (int i = 0; i < 8; i++) {
+            ds18b20_update();
+        }
+        CHECK(!ds18b20_is_present());
+        CHECK(g_onewire_new_calls == 0);
+        CHECK(g_onewire_reset_calls == 0);
+        CHECK(g_onewire_write_calls == 0);
+        CHECK(g_onewire_read_calls == 0);
+
+        printf("%d checks, %d failures\n", g_checks, g_failures);
+        return g_failures == 0 ? 0 : 1;
+    }
+
+    /* Temperature profile: absence at boot is not fatal. */
     g_onewire_new_fail = false;
     g_onewire_reset_result = -1;               /* no device on the bus */
     CHECK(ds18b20_init() != 0);

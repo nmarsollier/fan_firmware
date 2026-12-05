@@ -1,38 +1,52 @@
 # fan_firmware — top-level convenience Makefile.
 #
-#   make flash          flash a CSV (PROTO01) board: handshake → identity check →
-#                       BOOTLOADER → ROM, then flash — no BOOT button needed.
-#   make flash-legacy   one-time first update of a board still on the old JSON
-#                       protocol (explicit, never an automatic fallback).
-#   make flash-download flash a board already in ROM download mode (first flash).
-#   make enter-flash    only put the module into ROM download mode.
+#   make build PROFILE=bft             build the firmware for a profile
+#   make flash PROFILE=bft             handshake → BOOTLOADER → ROM → flash
+#   make flash-legacy PROFILE=bft      one-time first update from JSON firmware
+#   make flash-download PROFILE=bft    flash a board already in ROM download mode
+#   make enter-flash                   only put the module into ROM download mode
+#
+# `PROFILE` is mandatory for build/flash and is `bft` or `stella` (P02):
+#   bft     — hardware without a temperature sensor
+#   stella  — hardware with the DS18B20 temperature sensor
+# `enter-flash` does not build or install firmware, so it needs no profile.
 #
 # `flash` sends the CSV `7 BOOTLOADER` command over the USB CDC port, waits for
 # the USB-Serial-JTAG (download) port to enumerate, then runs idf.py against it.
-# `flash-legacy` sends the old JSON `action/device/bootloader` after validating
-# identity, for boards not yet migrated. `flash-download` targets a blank board
-# (no app to answer the command). The firmware itself is built with idf.py
-# (CMake), not make.
+# `flash-legacy` sends the old JSON `action/device/bootloader` for boards not yet
+# migrated. `flash-download` targets a blank board (no app to answer the command).
+# The firmware itself is built with idf.py (CMake), not make.  Per D19, none of
+# these verify device identity or firmware compatibility.
 
 MAKEFLAGS += --no-print-directory
 
-.PHONY: flash flash-legacy flash-download enter-flash
+PROFILE ?=
 
-# Button-less flash: enter download mode, then flash the re-enumerated port.
-# The ESP-IDF environment is sourced so idf.py resolves inside scripts/flash.py.
-flash:
-	@bash -c 'source "$$HOME/.espressif/v6.0.1/esp-idf/export.sh" && python3 scripts/flash.py $(PORT)'
+.PHONY: build flash flash-legacy flash-download enter-flash require-profile
 
-# One-time first update from the pre-CSV JSON firmware (explicit legacy path).
-flash-legacy:
-	@bash -c 'source "$$HOME/.espressif/v6.0.1/esp-idf/export.sh" && python3 scripts/flash.py --legacy $(PORT)'
+# Reject an empty or unknown profile before building/flashing.
+require-profile:
+	@case "$(PROFILE)" in \
+	  bft|stella) ;; \
+	  *) echo "error: PROFILE must be 'bft' or 'stella' (got '$(PROFILE)')"; exit 1;; \
+	esac
 
-# First flash of a blank board: it is already in ROM download mode (no app is
-# running to answer the bootloader command), so flash the download port directly.
-flash-download:
-	@bash -c 'source "$$HOME/.espressif/v6.0.1/esp-idf/export.sh" && python3 scripts/flash.py --download $(PORT)'
+build: require-profile
+	@bash -c 'source "$$HOME/.espressif/v6.0.1/esp-idf/export.sh" && \
+	          idf.py -D FAN_PROFILE=$(PROFILE) build'
 
-# PORT is optional: pass it (PORT=/dev/cu.usbmodem...), or the script
-# requires a single /dev/cu.usbmodem* device.
+flash: require-profile
+	@bash -c 'source "$$HOME/.espressif/v6.0.1/esp-idf/export.sh" && \
+	          python3 scripts/flash.py --profile $(PROFILE) $(PORT)'
+
+flash-legacy: require-profile
+	@bash -c 'source "$$HOME/.espressif/v6.0.1/esp-idf/export.sh" && \
+	          python3 scripts/flash.py --profile $(PROFILE) --legacy $(PORT)'
+
+flash-download: require-profile
+	@bash -c 'source "$$HOME/.espressif/v6.0.1/esp-idf/export.sh" && \
+	          python3 scripts/flash.py --profile $(PROFILE) --download $(PORT)'
+
 enter-flash:
-	@bash -c 'source "$$HOME/.espressif/v6.0.1/esp-idf/export.sh" && python3 scripts/enter_download.py $(PORT)'
+	@bash -c 'source "$$HOME/.espressif/v6.0.1/esp-idf/export.sh" && \
+	          python3 scripts/enter_download.py $(PORT)'

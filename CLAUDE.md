@@ -24,6 +24,28 @@ Keep this file in a simple format so it can be read and edited quickly.
   authoritative wire contract is [`docs/PROTO01_SPECIFICATION.md`](docs/PROTO01_SPECIFICATION.md).
 - Hardware detail in `README.md` and `BOARD.md`.
 
+## Flashing policy (D19)
+
+**Only one ESP32 is connected during firmware flashing; selecting the correct
+firmware and hardware profile is entirely the operator's responsibility.**  The
+flashing tooling must not verify device identity, installed-firmware
+compatibility or profile/hardware match — it only performs the operations needed
+to flash the connected board (port availability, protocol communication, entering
+and detecting the ROM, and the build/flash results).  This is a general
+architecture rule for the whole ecosystem (MOUNT, FAN, EAF, AMB); here it only
+affects `scripts/flash.py`.  The PROTO01 validation rules are unchanged for
+normal use.
+
+## Documentation
+
+The root `README.md` is concise and operational, with the sections Overview,
+Features, Requirements, Build, Flash, Tests and Documentation, and links to the
+detailed documents instead of duplicating them.  This file (`CLAUDE.md`) is the
+authoritative source of project rules and development guidelines.  Keep
+architecture and hardware in `BOARD.md`, the wire contract in
+`docs/PROTO01_SPECIFICATION.md`, the acceptance procedure in `docs/ACCEPTANCE.md`
+and the test coverage in `test/proto/README.md`.
+
 ## Architecture
 
 Layers, outside-in:
@@ -32,7 +54,9 @@ Layers, outside-in:
 Desktop app (Go) (Alpaca/UI) → USB CDC-ACM → Proto → Fan → GPIO (hardware)
 ```
 
-- **config** (`main/config/`) — single source of truth for pins and build constants.
+- **config** (`main/config/`) — functional constants shared by all variants.
+- **profiles** (`main/profiles/`) — build-time hardware profile: GPIO assignment
+  and sensor availability (D16/D17/D18).
 - **led** (`main/led/`) — the onboard RGB status LED (WS2812 via RMT).
 - **ds18b20** (`main/ds18b20/`) — DS18B20 mirror temperature (1-wire, non-blocking read).
 - **fan** (`main/fan/`) — Noctua PWM + relay + modes (off/auto/manual).
@@ -59,7 +83,11 @@ Implemented and frozen (development audit closed):
 - `buttons` — one push-to-GND button (GPIO 3): fan mode cycle AUTO → MANUAL → OFF → AUTO.
 - `runtime` — init (fan/button essential; NVS/LED/sensor/USB non-fatal) + 200 ms periodic loop.
 
-The owner-approved decisions are D1–D15 (spec §16). The host tooling lives in
+The build selects exactly one hardware profile via `FAN_PROFILE` (`bft` = no
+sensor, `stella` = DS18B20 on GPIO 7); business code reads `fan_profile` and
+never branches on the profile name (D16/D17/D18).
+
+The owner-approved decisions are D1–D19 (spec §16). The host tooling lives in
 `scripts/` (flashing) and `test/proto/` (Python tests); firmware host tests are in
 `test/proto_unit/`.
 

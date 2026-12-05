@@ -9,10 +9,16 @@
 #include "proto_internal.h"
 
 #include "config.h"
+#include "fan_profile.h"
 
-/* Capability flags, LSB first: rpm, mirror_sensor, reset, bootloader. */
+/* Capability flags, LSB first: rpm, mirror_sensor, reset, bootloader.  The
+ * mirror_sensor flag is derived from the hardware profile (D18). */
 static int proto_capability_flags(void) {
-    return (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3);
+    int flags = (1 << 0) | (1 << 2) | (1 << 3);  /* rpm, reset, bootloader */
+    if (fan_profile.hardware.has_temperature_sensor) {
+        flags |= (1 << 1);  /* mirror_sensor */
+    }
+    return flags;
 }
 
 void proto_handle_capabilities(uint32_t id, const proto_csv_field_t *fields, int n) {
