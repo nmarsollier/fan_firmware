@@ -71,13 +71,10 @@ make flash PROFILE=bft PORT=/dev/cu.usbmodem123
 Other procedures:
 
 ```sh
-make flash-legacy PROFILE=bft   # one-time migration from the old JSON firmware
 make enter-flash                # only enter ROM download mode (no profile)
 make flash-download PROFILE=bft # flash a board already in ROM download mode
 ```
 
-- `flash-legacy` migrates a board still running the pre-CSV **JSON** firmware
-  (one-time); all later flashes use the normal `make flash`.
 - `enter-flash` only puts the module into ROM download mode, without building or
   flashing.
 - `flash-download` flashes a board already in ROM download mode — a blank board,

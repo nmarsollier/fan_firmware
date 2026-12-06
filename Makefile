@@ -2,7 +2,6 @@
 #
 #   make build PROFILE=bft             build the firmware for a profile
 #   make flash PROFILE=bft             handshake → BOOTLOADER → ROM → flash
-#   make flash-legacy PROFILE=bft      one-time first update from JSON firmware
 #   make flash-download PROFILE=bft    flash a board already in ROM download mode
 #   make enter-flash                   only put the module into ROM download mode
 #
@@ -13,8 +12,7 @@
 #
 # `flash` sends the CSV `7 BOOTLOADER` command over the USB CDC port, waits for
 # the USB-Serial-JTAG (download) port to enumerate, then runs idf.py against it.
-# `flash-legacy` sends the old JSON `action/device/bootloader` for boards not yet
-# migrated. `flash-download` targets a blank board (no app to answer the command).
+# `flash-download` targets a blank board (no app to answer the command).
 # The firmware itself is built with idf.py (CMake), not make.  Per D19, none of
 # these verify device identity or firmware compatibility.
 
@@ -22,7 +20,7 @@ MAKEFLAGS += --no-print-directory
 
 PROFILE ?=
 
-.PHONY: build flash flash-legacy flash-download enter-flash require-profile
+.PHONY: build flash flash-download enter-flash require-profile
 
 # Reject an empty or unknown profile before building/flashing.
 require-profile:
@@ -38,10 +36,6 @@ build: require-profile
 flash: require-profile
 	@bash -c 'source "$$HOME/.espressif/v6.0.1/esp-idf/export.sh" && \
 	          python3 scripts/flash.py --profile $(PROFILE) $(PORT)'
-
-flash-legacy: require-profile
-	@bash -c 'source "$$HOME/.espressif/v6.0.1/esp-idf/export.sh" && \
-	          python3 scripts/flash.py --profile $(PROFILE) --legacy $(PORT)'
 
 flash-download: require-profile
 	@bash -c 'source "$$HOME/.espressif/v6.0.1/esp-idf/export.sh" && \

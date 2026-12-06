@@ -10,9 +10,7 @@ and detecting the ROM, and the build/flash results).
 
 The normal path speaks CSV PROTO01 (handshake → BOOTLOADER → ACK), using the
 handshake only to open the session so BOOTLOADER can be sent, never as identity
-or authorization.  The `--legacy` path targets a board still running the old JSON
-protocol (one-time first update).  `--download` targets a board already in ROM
-download mode.
+or authorization.  `--download` targets a board already in ROM download mode.
 
 Port detection enumerates `/dev/cu.usbmodem*` (macOS).  Pass `PORT` to name a
 specific device; it is used for the protocol (handshake/BOOTLOADER) and, when
@@ -20,10 +18,7 @@ still present, for the ROM probe — the ROM must appear as `/dev/cu.usbmodem*`.
 """
 import argparse
 import glob
-import json
 import os
-import secrets
-import struct
 import subprocess
 import sys
 import time
@@ -101,58 +96,6 @@ def send_bootloader_csv(port):
         print("bootloader command accepted", flush=True)
 
 
-# ── legacy JSON path (first update from the pre-CSV firmware) ─────────
-
-
-def read_frame(connection, deadline):
-    def read_exact(size):
-        data = bytearray()
-        while len(data) < size and time.monotonic() < deadline:
-            chunk = connection.read(size - len(data))
-            data.extend(chunk)
-        if len(data) != size:
-            raise TimeoutError("no complete bootloader response")
-        return bytes(data)
-
-    size, = struct.unpack("<I", read_exact(4))
-    if not 0 < size <= 2048:
-        raise FlashError("invalid response frame length")
-    return json.loads(read_exact(size))
-
-
-def send_bootloader_json(port):
-    with serial.Serial(port, baudrate=115200, timeout=0.1,
-                       write_timeout=2, exclusive=True) as connection:
-        connection.reset_input_buffer()
-
-        # D19: no identity validation — send the bootloader action directly to
-        # whatever JSON device answers (the operator selected the firmware).
-        request_id = secrets.randbelow(0xFFFFFFFF) + 1
-        session = secrets.token_hex(8)
-        body = json.dumps({"proto": 2, "type": "action", "id": request_id,
-                           "session": session, "target": "device",
-                           "action": "bootloader"}, separators=(",", ":")).encode()
-        write_all(connection, struct.pack("<I", len(body)) + body)
-        deadline = time.monotonic() + 2
-        try:
-            while True:
-                response = read_frame(connection, deadline)
-                if not isinstance(response, dict):
-                    raise FlashError("invalid bootloader response")
-                if response.get("id") != request_id or response.get("session") != session:
-                    continue
-                if response.get("ok") is not True:
-                    raise FlashError("bootloader rejected: %s" % response.get("error", response))
-                if (response.get("proto") != 2 or response.get("type") != "action"
-                        or not isinstance(response.get("data"), dict)
-                        or response["data"].get("status") != "accepted"):
-                    raise FlashError("unexpected bootloader response: %s" % response)
-                print("bootloader command accepted", flush=True)
-                return
-        except (TimeoutError, serial.SerialException, OSError) as exc:
-            raise BootloaderSent(str(exc))
-
-
 # ── ROM detection and flashing ────────────────────────────────────────
 
 
@@ -208,8 +151,6 @@ def main(argv=None):
                       help="board is already in download mode")
     mode.add_argument("--enter-only", action="store_true",
                       help="enter and verify download mode without building/flashing")
-    mode.add_argument("--legacy", action="store_true",
-                      help="board runs the old JSON protocol (one-time first update)")
     parser.add_argument("--profile", default=None, choices=("bft", "stella"),
                         help="hardware profile to build (bft|stella); required except --enter-only")
     parser.add_argument("port", nargs="?", default=os.environ.get("PORT"))
@@ -223,9 +164,8 @@ def main(argv=None):
                 return result
         port = pick_port(args.port)
         if not args.download:
-            sender = send_bootloader_json if args.legacy else send_bootloader_csv
             try:
-                sender(port)
+                send_bootloader_csv(port)
             except FlashError as exc:
                 print("flash: %s" % exc, file=sys.stderr)
                 return 1

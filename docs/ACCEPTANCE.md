@@ -77,7 +77,6 @@ and a re-flash afterwards).
    `test_reboot.py::test_bootloader_ack_then_rom`: ACK then ROM detection
    (destructive). Recover with `make flash-download PROFILE=<bft|stella>`.
 9. **Safe flashing** — `make flash PROFILE=<bft|stella>` (normal CSV),
-   `make flash-legacy PROFILE=<bft|stella>` (one-time JSON migration),
    `make flash-download PROFILE=<bft|stella>` (explicit ROM). See `README.md`.
    Flashing does not verify device identity or profile/hardware match (D19): the
    operator selects the correct firmware and profile.

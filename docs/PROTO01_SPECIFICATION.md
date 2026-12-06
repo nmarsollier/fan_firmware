@@ -237,8 +237,7 @@ accessory revision 2 (length-prefixed JSON) vs. CSV protocol version 2
 is 1)" does **not** apply to the fan — the fan's JSON was already at 2.
 
 Consequence: the `proto=2` value alone cannot distinguish a JSON fan from a CSV
-fan, so the flashing transition cannot key on the version number (§14.2). This is a
-historical fact, documented here, not a code change.
+fan. This is a historical fact, documented here, not a code change.
 
 Example (compatible, id 1, proto 2):
 
@@ -419,7 +418,7 @@ Request: `7,<id>` — Response: `7,<id>,0` (then deferred ROM download:
 Rejections: `7,<id>,13` (scheduling failure), `7,<id>,20` (a deferred action is
 already pending), `7,<id>,1` (collision), `7,<id>,2` (before handshake).
 
-Recorded in the action idempotency ring and the pending-action state (§8, §14.3).
+Recorded in the action idempotency ring and the pending-action state (§8, §14.2).
 
 ### 6.8 `17 RESET` (action, common)
 
@@ -428,7 +427,7 @@ later). Rejections: `17,<id>,13` (scheduling failure), `17,<id>,20` (pending),
 `17,<id>,1` (collision), `17,<id>,2` (before handshake).
 
 Same id and request/response shape as MOUNT's `17 RESET`. Recorded in the ring and
-the pending-action state (§8, §14.3).
+the pending-action state (§8, §14.2).
 
 ### 6.9 Exact examples
 
@@ -503,7 +502,7 @@ For the fan:
 - `RESET`, `BOOTLOADER`: recorded; a retried `(id, cmd, args)` **replays** the
   recorded result (no re-execution); a reused id with different cmd/args →
   `INVALID_REQUEST` with no side effect. A **new** (unrecorded) deferred action
-  while one is pending → `BUSY` (20) (§14.3).
+  while one is pending → `BUSY` (20) (§14.2).
 - **Caching/replay semantics (F22).** Execution results are recorded and replayed:
   success `0` and scheduling-failure `13` are both recorded (a retry replays them;
   the client must use a fresh id to actually retry). Pre-execution admission
@@ -514,7 +513,7 @@ For the fan:
   dispatch-level collision check against ids already recorded by an action.
 - The ring is **cleared on teardown and reboot** (`proto_session_reset`, wired to
   the DTR-disconnect callback in `proto_init.c`), not on an arbitrary repeated
-  handshake. The **pending-action state has a different lifecycle** (§14.3).
+  handshake. The **pending-action state has a different lifecycle** (§14.2).
 - Id `0` disables idempotency.
 - **No automatic retry** of any command with an ambiguous outcome (timeout,
   reconnect, reboot) — including MODE and SPEED: the write may have been applied.
@@ -522,7 +521,7 @@ For the fan:
   exactly-once guarantee beyond the ring and session lifetime (F15).
 
 The fan's current `{id, ok, error}` ring (`proto_session.c`) is replaced by MOUNT's
-`{id, cmd, args, result}` ring plus the pending-action state (§14.3).
+`{id, cmd, args, result}` ring plus the pending-action state (§14.2).
 
 ---
 
@@ -539,7 +538,7 @@ current JSON string codes map onto existing MOUNT codes:
 | 3 | INCOMPATIBLE_PROTOCOL | handshake version mismatch |
 | 13 | ERROR_STATE | internal failure — `esp_timer_create`/`esp_timer_start_once` failure in RESET/BOOTLOADER; a pending fan hardware apply failure reported by STATE (§6.2, A26) |
 | 18 | OUT_OF_RANGE | `speed` outside `1..100` |
-| 20 | BUSY | a new deferred action while one is pending (§14.3) |
+| 20 | BUSY | a new deferred action while one is pending (§14.2) |
 
 **Result 13 verification.** In MOUNT, `13 ERROR_STATE` is documented as "mount in
 unrecoverable error", but the single mapping function
@@ -623,13 +622,13 @@ exact maxima and the bounded text fields.
 | `main/proto/proto_csv.{c,h}` | **copy as-is** | Pure (no ESP-IDF, no mount deps): field split, u32/u64/i64/i32/f32 parsers, percent-decode + UTF-8, bounded `proto_csv_writer_t`. Already host-tested (`test/proto_unit/test_proto.c`). |
 | `main/proto/proto_line.{c,h}` | **copy as-is** | Pure LF/CRLF/NUL/oversize framing + `abandon`. Already host-tested. |
 | `main/proto/proto_frame.c` | copy, adapt constants | `PROTO_RX_STUCK_US` feed/abandon/reset/send-line/send-result/send-writer shape; the fan's current `proto_frame.c` (length-prefix JSON) is replaced. |
-| `main/proto/proto_session.c` | copy, upgrade ring | `boot_id`, `config_rev` (NVS), handshake gate, `{id,cmd,args,result}` ring replace the fan's `{id,ok,error}` ring; add the pending-action state (§14.3). |
+| `main/proto/proto_session.c` | copy, upgrade ring | `boot_id`, `config_rev` (NVS), handshake gate, `{id,cmd,args,result}` ring replace the fan's `{id,ok,error}` ring; add the pending-action state (§14.2). |
 | `main/proto/proto_dispatch.c` | copy, swap command table | cmd/id recovery, handshake gate + revocation, id-collision check (all commands), `0,0,1` sentinel, per-command route — the fan registers its 8 commands. |
 | `main/proto/proto_internal.h` | copy, swap enums | Wire-id mappings and result constants; the fan adds §7.1/7.2/7.3 mappings and `DEVICE_TYPE_ACCESSORIES`. |
 | Handlers (`proto_state.c`, etc.) | pattern only | Fan-specific fields; follow the mount handler shape (exact arity → parse → range → apply → send). |
 
 `main/usb_cdc/*` is **unchanged** except possibly a minimal ordering/timing
-correction for the deferred-action ACK (§14.3). `proto_init.c` rewires `proto_rx`
+correction for the deferred-action ACK (§14.2). `proto_init.c` rewires `proto_rx`
 to the CSV line parser (identical to `mount_firmware/main/proto/proto_init.c`). The
 RX-task stack (16 KiB, sized for the ~2 KiB JSON buffers) can shrink later but is
 not required to.
@@ -777,7 +776,7 @@ and the gateway build. Required coverage:
 
 ## 14. Flashing procedure and deferred-action semantics
 
-### 14.1 CSV flashing (normal, post-migration) — `make flash`
+### 14.1 CSV flashing — `make flash`
 
 `scripts/flash.py` performs, in order (D19 — no identity verification):
 
@@ -787,29 +786,12 @@ and the gateway build. Required coverage:
    flash (D19).
 2. **BOOTLOADER** — send `7,<id2>\n` with a non-zero correlated `id2`; wait for
    `7,<id2>,0\n` (the ACK). The firmware writes and flushes the ACK **before** the
-   200 ms download-mode transition (§14.3).
+   200 ms download-mode transition (§14.2).
 3. **Wait for ROM** and flash — the script probes the single connected port
    (`wait_for_rom`/`probe_rom`) and then `idf.py -D FAN_PROFILE=<profile> flash`.
    No USB location, serial number or other physical identity is checked (D19).
 
-### 14.2 Legacy first update (one-time, separate — no automatic fallback)
-
-A board still running the **JSON** firmware cannot answer a CSV handshake. The
-first update is therefore a **distinct, explicit procedure**, not an automatic
-fallback inside the normal `make flash` flow:
-
-1. **Select the legacy path explicitly** (e.g. a dedicated script mode or a
-   documented manual step), targeted at a known-JSON board — never inferred by
-   "try CSV, then JSON" inside the normal flow.
-2. Send the JSON `action/device/bootloader` (length-prefixed); wait for its
-   `{ok:true, data:{status:"accepted"}}` ACK.  No identity validation is
-   performed (D19).
-3. Wait for the ROM and flash the CSV firmware (`idf.py flash`).
-
-After the first flash the board is CSV, and all subsequent `make flash` use §14.1.
-No firmware build ever speaks two protocols; only the host script understands both.
-
-### 14.3 RESET / BOOTLOADER scheduling, ACK and pending-action (F11, F12, F21, F22, F23)
+### 14.2 RESET / BOOTLOADER scheduling, ACK and pending-action (F11, F12, F21, F22, F23)
 
 **Scheduling.** Both `esp_timer_create` **and** `esp_timer_start_once` are checked
 (the current `handle_restart` checks only `create`; `handle_bootloader` checks both
@@ -984,7 +966,7 @@ Approved catalog: `0 HANDSHAKE`, `1 CAPABILITIES`, `2 STATE`, `3 CONFIG_GET`
 (common); `6` unassigned. Identity: `device_type=1` (accessories, shared) +
 `device_id="fan"`. Only HANDSHAKE and RESET share the complete structure with
 MOUNT. Result codes reused: `0,1,2,3,13,18` plus `20 BUSY`. Technical corrections
-F11–F25 are folded into §6.2.1, §8, §9, §10, §12, §14.2–14.3 and §15.
+F11–F25 are folded into §6.2.1, §8, §9, §10, §12, §14.2 and §15.
 
 Build-time hardware profiles select the GPIO assignment and the sensor
 availability: `bft` (hardware without a DS18B20) and `stella` (hardware with the
