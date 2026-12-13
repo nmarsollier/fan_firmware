@@ -27,5 +27,5 @@ typedef enum {
 /* Initialise the WS2812 (RMT) driver and start in AUTO (green). */
 void led_init(void);
 
-/* Periodic update, called every ~200 ms from the runtime loop. */
+/* Periodic update, called every ~200 ms from the peripheral task. */
 void led_update(void);

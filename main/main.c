@@ -1,7 +1,7 @@
 /* Main - main.c
  *
  * Purpose: initialize the runtime subsystems, wire the serial protocol, then
- * start the main loop.
+ * start the runtime tasks.
  */
 #include "esp_log.h"
 #include "runtime.h"
