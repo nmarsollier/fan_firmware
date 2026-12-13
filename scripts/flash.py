@@ -2,11 +2,11 @@
 """Build, request download mode, confirm the ROM, then flash one ESP32-S3.
 
 D19: exactly one ESP32 is connected during flashing, and selecting the correct
-firmware and hardware profile is entirely the operator's responsibility.  This
-script does NOT verify the device identity, the installed firmware or that the
-selected profile matches the board — it only performs the operations needed to
-flash the connected board (port availability, protocol communication, entering
-and detecting the ROM, and the build/flash results).
+firmware is entirely the operator's responsibility.  This script does NOT verify
+the device identity, the installed firmware or that the firmware matches the
+board — it only performs the operations needed to flash the connected board
+(port availability, protocol communication, entering and detecting the ROM, and
+the build/flash results).
 
 The normal path speaks CSV PROTO01 (handshake → BOOTLOADER → ACK), using the
 handshake only to open the session so BOOTLOADER can be sent, never as identity
@@ -140,7 +140,7 @@ def wait_for_rom(explicit=None, timeout=15):
                 last_error = "ROM synchronization timed out on %s" % port
         time.sleep(min(0.25, max(0, deadline - time.monotonic())))
     raise FlashError("ESP32-S3 ROM did not respond. Close serial clients, or enter "
-                     "download mode with BOOT/RESET and run make flash-download PROFILE=<bft|stella>.\n"
+                     "download mode with BOOT/RESET and run make flash-download.\n"
                      + last_error)
 
 
@@ -151,15 +151,11 @@ def main(argv=None):
                       help="board is already in download mode")
     mode.add_argument("--enter-only", action="store_true",
                       help="enter and verify download mode without building/flashing")
-    parser.add_argument("--profile", default=None, choices=("bft", "stella"),
-                        help="hardware profile to build (bft|stella); required except --enter-only")
     parser.add_argument("port", nargs="?", default=os.environ.get("PORT"))
     args = parser.parse_args(argv)
     try:
         if not args.enter_only:
-            if not args.profile:
-                raise FlashError("--profile is required (bft|stella) to build and flash")
-            result = subprocess.call(["idf.py", "-D", "FAN_PROFILE=" + args.profile, "build"])
+            result = subprocess.call(["idf.py", "build"])
             if result:
                 return result
         port = pick_port(args.port)
@@ -175,7 +171,7 @@ def main(argv=None):
         print("ESP32-S3 ROM confirmed on %s" % port, flush=True)
         if args.enter_only:
             return 0
-        result = subprocess.call(["idf.py", "-D", "FAN_PROFILE=" + args.profile, "-p", port, "flash"])
+        result = subprocess.call(["idf.py", "-p", port, "flash"])
         if result == 0:
             print("flash completed", flush=True)
         return result

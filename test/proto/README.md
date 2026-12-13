@@ -5,7 +5,7 @@ Two independent layers:
 - **No-hardware unit tests** — `test_csv_proto.py`, `test_flash.py`,
   `test_client.py`. They run against in-memory serial/port doubles (no board, no
   serial port) and cover the strict PROTO01 validation (F42), the flashing
-  script's CSV flow + profile propagation (D19) and the CDC client API (F45).
+  script's CSV flow (D19) and the CDC client API (F45).
 - **CDC acceptance suite** — `test_fan.py` (normal) and `test_reboot.py`
   (destructive). They exercise the real board over USB CDC-ACM.
 
@@ -68,12 +68,11 @@ connected port — D19, no physical-identity check).
 
 After `test_bootloader_ack_then_rom` (or any `make flash` that entered download
 mode), the board is in ROM download mode and no longer speaks CSV.  Flash it
-back with the explicit download procedure for the **same profile** — no BOOT
-button needed:
+back with the explicit download procedure — no BOOT button needed:
 
 ```sh
 cd ../..
-make flash-download PROFILE=bft      # or PROFILE=stella, matching the board
+make flash-download
 ```
 
 ## Host C suites (no hardware)
@@ -84,45 +83,35 @@ a C compiler and `make`:
 
 ```sh
 make -C test/proto_unit clean
-make -C test/proto_unit test PROFILE=bft
-make -C test/proto_unit test PROFILE=stella
-make -C test/proto_unit test-both      # bft → stella → bft, no manual clean
+make -C test/proto_unit test
 ```
 
-`test-both` runs bft → stella → bft and verifies that alternating profiles
-without `make clean` still builds and runs the requested profile (the binaries
-are named per profile). The eleven suites:
+The ten suites:
 
 | Suite | Purpose |
 |---|---|
 | `test_proto` | CSV framing, field parsing, percent-decoding, writer |
-| `test_dispatch` | handshake, dispatch, idempotency, pending action, wire contract |
+| `test_dispatch` | handshake, dispatch, idempotency, pending action, wire contract, CAPABILITIES flags |
 | `test_fan` | fan modes, AUTO timing, manual speed, GPIO/LEDC failure recovery |
-| `test_ds18b20` | scratchpad temperature parsing |
+| `test_ds18b20` | scratchpad parsing: range validation, negatives, resolutions, extremes, 85 °C |
 | `test_usb_cdc` | CDC TX send path |
 | `test_usb_cdc_conn` | CDC init/RX/tx connection cycle + quiesce |
 | `test_led` | LED states, beacon timing, RMT failure recovery |
 | `test_buttons` | button debounce + mode cycle |
-| `test_ds18b20_full` | sensor init/absence/redetection/loss/recovery |
-| `test_runtime` | autonomous startup + task-creation retry |
-| `test_profile` | profile identity, GPIO validity/conflicts, sensor consistency |
+| `test_ds18b20_full` | sensor absence/redetection/loss/recovery, bus-creation failure and recovery |
+| `test_runtime` | autonomous startup, control/peripheral task separation, creation retry and reboot |
 
-## Hardware profile
+The host suites exercise the real production modules against stubbed hardware;
+they do not verify real scheduler behaviour, physical latencies or concurrent
+execution, which require the board.
 
-The CDC suite runs against a board flashed with **one** hardware profile. The
-only wire field that varies is the CAPABILITIES `mirror_sensor` flag: `bft`
-(hardware without a temperature sensor) → flags `13`, `stella` (hardware with
-the DS18B20) → flags `15`.
+## Hardware configuration
 
-By default `test_capabilities` asserts only the constant bits (rpm, reset,
-bootloader), so the suite passes for either profile.  To check the **expected**
-profile during physical acceptance, set `FAN_PROFILE`:
+The GPIO assignment is fixed at build; DS18B20 acquisition is always supported,
+but the physical sensor is optional at runtime. The CAPABILITIES `mirror_sensor`
+flag is always set (flags `15`), and `test_capabilities` asserts it:
 
 ```sh
-FAN_PROFILE=bft    python3 -m pytest -q test_fan.py   # flags must be 13
-FAN_PROFILE=stella python3 -m pytest -q test_fan.py   # flags must be 15
+cd test/proto
+python3 -m pytest -q test_fan.py   # flags must be 15
 ```
-
-With `FAN_PROFILE=bft`, `test_state` also asserts `sensor_present=0`,
-`mirror_valid=0` and `mirror_c=0.00` (a board without a sensor never reports
-one).

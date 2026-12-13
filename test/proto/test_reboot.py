@@ -6,7 +6,7 @@ FAN_ALLOW_REBOOT=1 is set.  Each test opens its own connection and leaves the
 board in a stable state for the next one: the RESET tests wait for the reboot to
 complete, so they do not depend on pytest order.  BOOTLOADER is terminal (it
 leaves the board in ROM), so a test that finds no CSV fan skips rather than
-fails; recover the board with `make flash-download PROFILE=<bft|stella>`.
+fails; recover the board with `make flash-download`.
 """
 import os
 import sys
@@ -35,7 +35,7 @@ def _connect():
     except (OSError, client.LineError):
         c.close()
         pytest.skip("no CSV fan on %s (board may be in ROM); recover with "
-                    "make flash-download PROFILE=<bft|stella>" % ports[0])
+                    "make flash-download" % ports[0])
     if (h["result"] != 0 or h["proto"] != client.PROTO_VERSION
             or h["device_type"] != client.DEVICE_TYPE_ACCESSORIES
             or h["device_id"] != client.DEVICE_ID_FAN):
@@ -98,5 +98,5 @@ def test_bootloader_ack_then_rom():
     rom_port = flash.wait_for_rom(timeout=15)
     assert rom_port
     # The board is now in ROM, not CSV: recover with
-    # `make flash-download PROFILE=<bft|stella>`.
+    # `make flash-download`.
 

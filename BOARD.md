@@ -49,22 +49,22 @@ Broken-out GPIOs: GP1–GP13 (plus UART0 TX/RX). The native USB D+/D- pins
 
 ## Firmware relevance
 
-GPIO assignments live in the build-time hardware profiles
-(`main/profiles/profile_*.c`, selected with `FAN_PROFILE`) — D17. Functional
-constants (PWM frequency, speed ranges, AUTO duration) stay in
-`main/config/config.h`.
+The GPIO assignment and the functional constants (PWM frequency, speed ranges,
+AUTO duration) live in `main/config/config.h`:
 
-| Function | `bft` | `stella` |
-|---|---|---|
-| Fan PWM (25 kHz, open-drain N-MOSFET) | GPIO1 | GPIO1 |
-| Fan 12 V relay enable | GPIO8 | GPIO8 |
-| Fan-mode button (push-to-GND, active-low) | GPIO3 | GPIO3 |
-| Status LED (WS2812, RMT) | GPIO48 | GPIO48 |
-| DS18B20 1-wire | — (−1) | GPIO7 |
+| Function | Constant |
+|---|---|
+| Fan PWM (25 kHz, open-drain N-MOSFET) | `FAN_PWM_GPIO` |
+| Fan 12 V relay enable | `FAN_RELAY_GPIO` |
+| Fan-mode button (push-to-GND, active-low) | `FAN_BUTTON_GPIO` |
+| Status LED (WS2812, RMT) | `FAN_LED_GPIO` |
+| DS18B20 1-wire | `FAN_DS18B20_GPIO` |
 
-- Status LED: onboard RGB (WS2812) on GPIO48, driven via RMT (red = off,
+- Status LED: onboard RGB (WS2812) on `FAN_LED_GPIO`, driven via RMT (red = off,
   green = auto, blue = manual fan mode, green beacon = persistent sensor fault).
 - USB CDC-ACM: native USB on the USB-C connector (GPIO19/20), driven by TinyUSB.
-  The app serial port and the ROM-download (flashing) port share this one
-  connector. GPIO19/20 are never application GPIOs.
+  The host sees a USB serial port; the firmware speaks the PROTO01 CSV protocol
+  over it.  The ROM download (flashing) port and the CDC-ACM device share this one
+  connector.  Alpaca is implemented in the Go gateway (`mount_panel`), not in the
+  ESP32.  GPIO19/20 are never application GPIOs.
 - Flash size: 4 MB → `CONFIG_ESPTOOLPY_FLASHSIZE="4MB"`.

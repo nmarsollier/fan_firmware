@@ -9,16 +9,13 @@
 #include "proto_internal.h"
 
 #include "config.h"
-#include "fan_profile.h"
 
 /* Capability flags, LSB first: rpm, mirror_sensor, reset, bootloader.  The
- * mirror_sensor flag is derived from the hardware profile (D18). */
+ * mirror_sensor flag reports capability — the firmware always supports DS18B20
+ * acquisition — not physical presence; the sensor is optional at runtime (D15)
+ * and its presence is reported separately as STATE sensor_present. */
 static int proto_capability_flags(void) {
-    int flags = (1 << 0) | (1 << 2) | (1 << 3);  /* rpm, reset, bootloader */
-    if (fan_profile.hardware.has_temperature_sensor) {
-        flags |= (1 << 1);  /* mirror_sensor */
-    }
-    return flags;
+    return (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3);  /* rpm, mirror_sensor, reset, bootloader */
 }
 
 void proto_handle_capabilities(uint32_t id, const proto_csv_field_t *fields, int n) {

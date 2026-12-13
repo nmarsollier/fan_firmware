@@ -1,8 +1,8 @@
 # PROTO01 — Fan wire protocol: technical specification
 
-**Status:** consolidated specification with owner-approved decisions. **Not
-authorized to modify code, tests, other repositories, commit or flash.**
-Implementation is a separate, later step.
+**Status:** normative wire contract for the implemented PROTO01 firmware, with
+the owner-approved decisions (D1–D19) and command catalog as authoritative.
+Historical migration/audit context is retained where marked as such.
 
 **Repositories:** `~/Dev/fan_firmware` (firmware, this repository) and
 `~/Dev/mount_panel` (Go gateway). The reference contract is
@@ -42,7 +42,7 @@ tests.
 
 ---
 
-## 2. Verified repository state (branches and commits)
+## 2. Verified repository state (branches and commits) — historical
 
 Audited on 2026-12-04:
 
@@ -100,7 +100,7 @@ value **verbatim** and changes nothing.
 
 - `ds18b20_is_present()` — the DS18B20 answered the boot reset
   (`ds18b20_init.c`); drives the LED green beacon (`led_update.c`).
-- `ds18b20_reading_valid()` — a CRC-checked, non-power-on (≠ 85.0 °C) reading is
+- `ds18b20_reading_valid()` — a CRC-checked reading within the physical range is
   cached (`ds18b20_read.c:read_scratchpad`, `:ds18b20_update`).
 - `ds18b20_get_temperature_c()` — `float` °C, computed as `raw / 16.0f` for a
   signed 12-bit `raw` (`read_scratchpad`), reported `%.2f`.
@@ -296,9 +296,9 @@ Response (success): `1,<id>,0,` then, in order:
   (§6.2). The Alpaca RPM telemetry range is `0..rpm_max`, derived from these
   capabilities (D6): current maximum 2200; the RPM remains a theoretical estimate.
 - `flags` — bitfield, LSB first: bit 0 `rpm` (RPM reported — theoretical until the
-  tachometer is wired), bit 1 `mirror_sensor` (the board profile declares a
-  DS18B20, `fan_profile.hardware.has_temperature_sensor` — D15/D18), bit 2
-  `reset`, bit 3 `bootloader`.
+  tachometer is wired), bit 1 `mirror_sensor` (the firmware always supports
+  DS18B20 acquisition; the sensor is optional at runtime — D15), bit 2 `reset`,
+  bit 3 `bootloader`.
 
 Identity is in the handshake (§5), not repeated here. The former JSON `fan.mode`
 string list and `sensors.mirror` string are **removed**: the mode enum is §7.2 and
@@ -355,15 +355,13 @@ wire per D3; the gateway reconstructs those constants to preserve the external
 
 - Precision: 2 decimals (matches the current `%.2f`); the 12-bit conversion
   resolves 0.0625 °C.
-- **The firmware does not validate the DS18B20 operating range.** The `-55.0..+125.0`
-  °C figure is the datasheet operating range, **not** a driver-enforced bound. The
-  driver's only special case is rejecting the power-on default `85.0 °C`
-  (`ds18b20_read.c:read_scratchpad`). The wire value is `raw / 16.0` where
-  `raw = (int16_t)((sp[1] << 8) | lsb)` — the full `int16_t`, with the high byte
-  taken **unmasked** — so the mathematical serialized range is
-  `-2048.00..2047.94` (8 bytes worst case), not clamped to the operating range.
-  No functional change is introduced here; this is the existing behavior,
-  documented.
+- **The firmware validates the DS18B20 operating range** (`ds18b20_parse.c`): the
+  raw temperature must lie in `-55.0..+125.0 °C` inclusive; values outside it are
+  rejected.  The power-on default `85.0 °C` is inside the range and is accepted as
+  a valid reading once a conversion has been started and awaited; the numeric value
+  `85.0 °C` alone cannot distinguish the power-on default from a real conversion,
+  and starting a conversion plus waiting the conversion time does not by itself
+  guarantee the sensor converted correctly.
 - **The value alone never indicates availability**: the gateway must key on
   `mirror_valid`, never on whether `mirror_c` is zero. `mirror_valid=1, mirror_c=0.00`
   is a valid 0 °C reading; `mirror_valid=0, mirror_c=0.00` is a placeholder.
@@ -659,7 +657,7 @@ not required to.
 
 ---
 
-## 12. Validation plan
+## 12. Validation plan — historical
 
 ### 12.1 Firmware unit tests (C, host — new to the fan repo)
 
@@ -752,7 +750,7 @@ and the gateway build. Required coverage:
 
 ---
 
-## 13. Coordinated migration (firmware + gateway + flashing)
+## 13. Coordinated migration (firmware + gateway + flashing) — historical
 
 - **No build flag, no dual JSON/CSV protocol in the firmware.** Each firmware build
   speaks exactly one wire protocol. The migration lives on a dedicated branch
@@ -788,7 +786,7 @@ and the gateway build. Required coverage:
    `7,<id2>,0\n` (the ACK). The firmware writes and flushes the ACK **before** the
    200 ms download-mode transition (§14.2).
 3. **Wait for ROM** and flash — the script probes the single connected port
-   (`wait_for_rom`/`probe_rom`) and then `idf.py -D FAN_PROFILE=<profile> flash`.
+   (`wait_for_rom`/`probe_rom`) and then `idf.py -p <port> flash`.
    No USB location, serial number or other physical identity is checked (D19).
 
 ### 14.2 RESET / BOOTLOADER scheduling, ACK and pending-action (F11, F12, F21, F22, F23)
@@ -921,27 +919,28 @@ These are **final contracts**; implementation follows them without re-litigating
   the host-set manual speed is preserved across mode changes/USB cycles and reset
   to 60 on reboot; no NVS persistence.
 - **D15 — optional sensor.** The DS18B20 is optional; a board without one works
-  normally.  Absence is never a fault by itself; the sensor never influences the
+  normally.  A sensor that is never installed, or that never produced a valid
+  reading, is not by itself a persistent fault; the sensor never influences the
   AUTO policy; detection state is RAM-only.
-- **D16 — build-time hardware profiles.** One codebase, exactly one hardware
-  profile selected at build time (this supersedes the earlier no-build-variant
-  restriction).  Business code reads `fan_profile` and never branches on profile
-  names.  Selection is `idf.py -D FAN_PROFILE=<id>` or the `FAN_PROFILE`
-  environment variable; a missing or unknown profile is a build error.
-- **D17 — profile-owned GPIO assignments.** The GPIO numbers (fan PWM, relay,
-  button, LED, DS18B20) live in the hardware profile, not in `config.h`.
-  Functional constants common to all variants stay in `config.h`.
-- **D18 — profile-defined sensor availability.** `has_temperature_sensor` is the
-  build-time physical configuration, distinct from the runtime detection state.
-  When false the board never brings up OneWire, never probes or acquires, never
-  declares `mirror_sensor`, and reports `sensor_present=0, mirror_valid=0,
-  mirror_c=0.00`.  This refines D10, D11 and D15.
+- **D16 — build-time hardware profiles.** *Superseded.*  The two build-time
+  profiles (`bft`/`stella`) were removed; the GPIO assignment is fixed at build in
+  `config.h`.  DS18B20 acquisition is always supported, but the physical sensor is
+  optional at runtime.
+- **D17 — profile-owned GPIO assignments.** *Superseded.*  The GPIO numbers (fan
+  PWM, relay, button, LED, DS18B20) live in `config.h`.
+- **D18 — profile-defined sensor availability.** *Superseded.*  DS18B20
+  acquisition is always supported (`FAN_DS18B20_GPIO`); the sensor is optional at
+  runtime (D15).  A sensor that was never installed or never produced a valid
+  reading is not a persistent fault; a previously operative sensor becomes a
+  persistent failure only after the existing consecutive-failure threshold, and
+  re-detection alone does not clear it — recovery requires a valid acquisition
+  (D10/D11).
 - **D19 — flashing policy.** Only one ESP32 is connected during firmware
-  flashing; selecting the correct firmware and hardware profile is entirely the
-  operator's responsibility.  The flashing tooling does not verify device
-  identity, installed-firmware compatibility or profile/hardware match — it only
-  performs the operations needed to flash the connected board.  This supersedes
-  the earlier physical-identity requirements during flashing (F44 and the related
+  flashing; selecting the correct firmware is entirely the operator's
+  responsibility.  The flashing tooling does not verify device identity,
+  installed-firmware compatibility or firmware/hardware match — it only performs
+  the operations needed to flash the connected board.  This supersedes the
+  earlier physical-identity requirements during flashing (F44 and the related
   F39/F43 restrictions); PROTO01 validation is unchanged for normal use.
 
 The approved command catalog:
@@ -968,11 +967,10 @@ Approved catalog: `0 HANDSHAKE`, `1 CAPABILITIES`, `2 STATE`, `3 CONFIG_GET`
 MOUNT. Result codes reused: `0,1,2,3,13,18` plus `20 BUSY`. Technical corrections
 F11–F25 are folded into §6.2.1, §8, §9, §10, §12, §14.2 and §15.
 
-Build-time hardware profiles select the GPIO assignment and the sensor
-availability: `bft` (hardware without a DS18B20) and `stella` (hardware with the
-DS18B20 on GPIO 7) — D16/D17/D18. The CAPABILITIES `mirror_sensor` flag is the
-only wire field that varies between them (`bft` → flags `13`, `stella` → flags
-`15`); the identity, catalog, arities and result codes are identical.
+The GPIO assignment is fixed at build in `config.h` (this supersedes D16/D17/D18);
+DS18B20 acquisition is always supported, but the physical sensor is optional at
+runtime.  The CAPABILITIES `mirror_sensor` flag is always set (flags `15`); the
+identity, catalog, arities and result codes are unchanged.
 
 **Remaining genuinely unresolved technical items:**
 

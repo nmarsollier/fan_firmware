@@ -7,7 +7,6 @@
 #include "buttons.h"
 
 #include "config.h"
-#include "fan_profile.h"
 #include "driver/gpio.h"
 #include "esp_err.h"
 #include "esp_timer.h"
@@ -55,7 +54,7 @@ static bool debounce(Button *b, bool raw) {
  * saturated to avoid a silent overflow (A10/A25). */
 static void sample_timer_cb(void *arg) {
     (void) arg;
-    if (debounce(&s_fan_button, read_raw((gpio_num_t) fan_profile.hardware.button_gpio))) {
+    if (debounce(&s_fan_button, read_raw((gpio_num_t) FAN_BUTTON_GPIO))) {
         portENTER_CRITICAL(&s_press_lock);
         if (s_fan_button.press_pending < UINT8_MAX) {
             s_fan_button.press_pending++;
@@ -66,7 +65,7 @@ static void sample_timer_cb(void *arg) {
 
 void buttons_init(void) {
     gpio_config_t config = {
-        .pin_bit_mask = (1ULL << fan_profile.hardware.button_gpio),
+        .pin_bit_mask = (1ULL << FAN_BUTTON_GPIO),
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_ENABLE,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,

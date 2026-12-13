@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /*
- * Status LED — the onboard RGB indicator (WS2812 on GPIO 48).
+ * Status LED — the onboard RGB indicator (WS2812 on FAN_LED_GPIO).
  *
  * OFF    — red (solid), the fan is off.
  * AUTO   — green (solid), the fan is in auto mode.

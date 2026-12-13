@@ -5,13 +5,12 @@
 #include "esp_err.h"
 
 /*
- * DS18B20 mirror-temperature sensor on a dedicated 1-wire GPIO
- * (fan_profile.hardware.ds18b20_gpio, only when the profile declares
- * has_temperature_sensor — D18).
+ * DS18B20 mirror-temperature sensor on the dedicated 1-wire FAN_DS18B20_GPIO.
  *
  * The sensor is **optional** (D15): the fan works identically without one.  It
- * is read with a non-blocking state machine so the runtime loop never stalls on
- * the slow conversion.  A sensor that is absent at boot is re-probed at a bounded
+ * is read with a non-blocking state machine: the ~750 ms conversion is awaited
+ * across ticks, while the 1-wire transactions themselves are synchronous with
+ * bounded timeouts.  A sensor that is absent at boot is re-probed at a bounded
  * interval (D10); a sensor that stops reading is re-acquired automatically.  The
  * latest reading and the detection state are cached and exposed below, and are
  * serialised so a snapshot is coherent (A09).
@@ -33,8 +32,9 @@ typedef struct {
 esp_err_t ds18b20_init(void);
 
 /*
- * Advance the non-blocking conversion/read state machine.  Called from the
- * runtime loop; safe to call every tick.
+ * Advance the conversion/read state machine (the conversion wait is non-blocking;
+ * the 1-wire transactions are synchronous with bounded timeouts).  Called
+ * periodically from the peripheral task.
  */
 void ds18b20_update(void);
 

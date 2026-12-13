@@ -6,18 +6,8 @@ the mirror temperature (optional DS18B20) and shows status on an RGB LED. USB an
 the sensor are **optional**: the fan, the button, the AUTO timing and the LED work
 with no PC, no USB and no sensor.
 
-## Hardware profiles
-
-One codebase, two build-time hardware profiles selected with `FAN_PROFILE`:
-
-| Profile | Hardware | fan PWM | relay | button | LED | DS18B20 |
-|---|---|---|---|---|---|---|
-| `bft` | without temperature sensor | GPIO1 | GPIO8 | GPIO3 | GPIO48 | −1 |
-| `stella` | with DS18B20 temperature sensor | GPIO1 | GPIO8 | GPIO3 | GPIO48 | GPIO7 |
-
-Profile selection is **mandatory and explicit** for every build/flash command; a
-missing or unknown profile is a build error. See [`BOARD.md`](BOARD.md) for the
-full board details.
+The GPIO assignment is fixed at build in `config.h`; see [`BOARD.md`](BOARD.md)
+for the full board details.
 
 ## Prerequisites
 
@@ -38,41 +28,36 @@ python3 -m pip install pyserial pytest
 ## Build
 
 ```sh
-make build PROFILE=bft          # or PROFILE=stella
+make build
 ```
 
 Direct idf.py commands:
 
 ```sh
-idf.py -D FAN_PROFILE=bft build
-idf.py -D FAN_PROFILE=stella build
+idf.py build
 ```
 
-- **Clean build** — `idf.py fullclean && idf.py -D FAN_PROFILE=<profile> build`.
+- **Clean build** — `idf.py fullclean && idf.py build`.
 - **Incremental build** — a second `build` only recompiles what changed.
-- **Switching profile** — `make build PROFILE=stella` after `PROFILE=bft`
-  reconfigures to Stella; the profile is forwarded as `-D FAN_PROFILE=<profile>`,
-  so a binary built for one profile is never reused for the other.
 - **Output** — `build/fan_firmware.bin`.
 
 ## Flash
 
 ```sh
-make flash PROFILE=bft          # normal CSV flashing
-make flash PROFILE=stella
+make flash                      # normal CSV flashing
 ```
 
 The script auto-detects a single `/dev/cu.usbmodem*` port, or pass one explicitly:
 
 ```sh
-make flash PROFILE=bft PORT=/dev/cu.usbmodem123
+make flash PORT=/dev/cu.usbmodem123
 ```
 
 Other procedures:
 
 ```sh
-make enter-flash                # only enter ROM download mode (no profile)
-make flash-download PROFILE=bft # flash a board already in ROM download mode
+make enter-flash                # only enter ROM download mode
+make flash-download             # flash a board already in ROM download mode
 ```
 
 - `enter-flash` only puts the module into ROM download mode, without building or
@@ -85,9 +70,8 @@ make flash-download PROFILE=bft # flash a board already in ROM download mode
 `/dev/cu.usbmodem*` port.
 
 **D19 — flashing policy:** only one ESP32 is connected during flashing; selecting
-the correct firmware and hardware profile is entirely the operator's
-responsibility. No device identity or firmware-compatibility verification is
-performed.
+the correct firmware is entirely the operator's responsibility. No device
+identity or firmware-compatibility verification is performed.
 
 ## Testing without hardware
 
@@ -95,14 +79,10 @@ No ESP32 and no ESP-IDF are needed for the host C tests.
 
 ```sh
 make -C test/proto_unit clean
-make -C test/proto_unit test-both          # bft → stella → bft
-make -C test/proto_unit test PROFILE=bft
-make -C test/proto_unit test PROFILE=stella
+make -C test/proto_unit test
 ```
 
-`test-both` runs the bft → stella → bft sequence and verifies that alternating
-profiles without `make clean` still builds and runs the requested profile. The
-eleven host C suites exercise the real production modules against stubbed
+The ten host C suites exercise the real production modules against stubbed
 hardware; see [`test/proto/README.md`](test/proto/README.md) for the suite list.
 
 The Python tests without hardware (install `pyserial` and `pytest` first):
@@ -118,13 +98,11 @@ These require a real board connected over USB.
 
 ```sh
 cd test/proto
-FAN_PROFILE=bft    python3 -m pytest -q test_fan.py   # CAPABILITIES flags must be 13
-FAN_PROFILE=stella python3 -m pytest -q test_fan.py   # CAPABILITIES flags must be 15
+python3 -m pytest -q test_fan.py   # CAPABILITIES flags must be 15
 ```
 
 The suite auto-detects the port and validates identity via the handshake.
-`FAN_PROFILE` asserts the expected profile: CAPABILITIES flags, and for `bft`
-`sensor_present=0`, `mirror_valid=0`, `mirror_c=0.00`.
+CAPABILITIES flags are `15` (rpm, mirror_sensor, reset, bootloader).
 
 ## Destructive tests
 
@@ -146,17 +124,16 @@ FAN_ALLOW_REBOOT=1 python3 -m pytest -q test_reboot.py::test_bootloader_ack_then
 Recover from ROM with:
 
 ```sh
-make flash-download PROFILE=bft      # or PROFILE=stella, matching the board
+make flash-download
 ```
 
 ## Testing summary
 
 | Category | Command | Hardware | ESP-IDF | Python |
 |---|---|---|---|---|
-| Host C tests | `make -C test/proto_unit test PROFILE=<bft\|stella>` | no | no | no |
-| Host C tests (both) | `make -C test/proto_unit test-both` | no | no | no |
+| Host C tests | `make -C test/proto_unit test` | no | no | no |
 | Python without hardware | `python3 -m pytest -q test_csv_proto.py test_flash.py test_client.py` | no | no | yes |
-| Physical CDC | `FAN_PROFILE=<bft\|stella> python3 -m pytest -q test_fan.py` | yes | no | yes |
+| Physical CDC | `python3 -m pytest -q test_fan.py` | yes | no | yes |
 | Destructive | `FAN_ALLOW_REBOOT=1 python3 -m pytest -q test_reboot.py::…` | yes | no | yes |
 
 ## Documentation

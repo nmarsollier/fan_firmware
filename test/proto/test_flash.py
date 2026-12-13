@@ -1,10 +1,10 @@
 """No-hardware unit tests for scripts/flash.py (F42 + D19).
 
 Covers the CSV flashing flow (handshake → BOOTLOADER → ACK), the ROM wait, and
-the build/flash profile propagation.  Per D19, the script does NOT verify device
-identity or firmware compatibility: any CSV device that answers the handshake is
-flashed, and the ROM is simply the single connected port.  Uses the in-memory
-serial/port doubles from fakes.py; no board or serial port is required.
+the build/flash invocation.  Per D19, the script does NOT verify device identity
+or firmware compatibility: any CSV device that answers the handshake is flashed,
+and the ROM is simply the single connected port.  Uses the in-memory serial/port
+doubles from fakes.py; no board or serial port is required.
 """
 import os
 import sys
@@ -132,25 +132,16 @@ class TestSendBootloaderCsv(unittest.TestCase):
 
 
 class TestMain(unittest.TestCase):
-    def test_missing_profile_rejected(self):
-        with mock.patch("flash.subprocess.call") as call:
-            self.assertEqual(flash.main(["/dev/a"]), 1)
-            call.assert_not_called()
-
-    def test_invalid_profile_rejected(self):
-        with self.assertRaises(SystemExit):
-            flash.main(["--profile", "standard", "/dev/a"])
-
-    def test_build_and_flash_propagate_profile(self):
+    def test_build_and_flash(self):
         calls = []
         with mock.patch("flash.subprocess.call",
                         side_effect=lambda argv: (calls.append(list(argv)), 0)[1]), \
              mock.patch("flash.pick_port", return_value="/dev/a"), \
              mock.patch("flash.send_bootloader_csv"), \
              mock.patch("flash.wait_for_rom", return_value="/dev/a"):
-            self.assertEqual(flash.main(["--profile", "stella", "/dev/a"]), 0)
-        self.assertEqual(calls[0], ["idf.py", "-D", "FAN_PROFILE=stella", "build"])
-        self.assertEqual(calls[1], ["idf.py", "-D", "FAN_PROFILE=stella", "-p", "/dev/a", "flash"])
+            self.assertEqual(flash.main(["/dev/a"]), 0)
+        self.assertEqual(calls[0], ["idf.py", "build"])
+        self.assertEqual(calls[1], ["idf.py", "-p", "/dev/a", "flash"])
 
 
 if __name__ == "__main__":

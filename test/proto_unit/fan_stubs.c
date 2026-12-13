@@ -6,7 +6,6 @@
 #include <stddef.h>
 
 #include "config.h"
-#include "fan_profile.h"
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "esp_timer.h"
@@ -35,7 +34,7 @@ int gpio_set_level(gpio_num_t gpio_num, uint32_t level) {
     if (g_gpio_fail) {
         return -1;
     }
-    if (gpio_num == (gpio_num_t) fan_profile.hardware.relay_gpio) {
+    if (gpio_num == (gpio_num_t) FAN_RELAY_GPIO) {
         g_relay_level = (int) level;
     }
     return 0;

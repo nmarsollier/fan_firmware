@@ -5,7 +5,7 @@
 /*
  * Local buttons — one push button, push-to-GND (active-low, internal pull-up):
  *
- *   1. fan mode cycle: auto → manual → off → auto (fan_profile.hardware.button_gpio).
+ *   1. fan mode cycle: auto → manual → off → auto (FAN_BUTTON_GPIO).
  *
  * The pin is sampled and debounced on a fast timer tick started by
  * buttons_init(); buttons_update() applies the press edge. The *_pressed()
