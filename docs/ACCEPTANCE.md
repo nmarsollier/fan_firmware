@@ -11,9 +11,8 @@ in [`../BOARD.md`](../BOARD.md); the entry point is [`../README.md`](../README.m
 FAN is an **autonomous** primary-mirror fan controller for a Newtonian
 telescope, on an ESP32-S3. USB and the DS18B20 are **optional** features: the
 fan, the button, the AUTO timing and the LED work with no PC, no USB and no
-sensor (D13). One codebase builds **two hardware profiles** selected at build
-time (D16): `bft` (hardware without a DS18B20) and `stella` (hardware with the
-DS18B20, optional at runtime — D15/D18).
+sensor (D13). The GPIO assignment is fixed at build; DS18B20 acquisition is always
+supported, but the physical sensor is optional at runtime (D15).
 
 - Boot in **AUTO**.
 - AUTO runs **100 % PWM** (user speed 100) for the first 45 minutes after
@@ -33,16 +32,16 @@ DS18B20, optional at runtime — D15/D18).
 ```sh
 # Firmware (ESP-IDF v6.0.1, idf.py from the export.sh below)
 source "$HOME/.espressif/v6.0.1/esp-idf/export.sh"
-idf.py -D FAN_PROFILE=bft build      # or -D FAN_PROFILE=stella (clean: idf.py fullclean && …)
+idf.py build                          # (clean: idf.py fullclean && …)
 
 # Host C tests (no ESP-IDF, no hardware)
-cd test/proto_unit && make clean && make test PROFILE=bft      # or PROFILE=stella
+cd test/proto_unit && make clean && make test
 
 # Python no-hardware tests (pyserial + pytest required)
 cd test/proto && python3 -m pytest -q test_csv_proto.py test_flash.py test_client.py
 
-# Physical CDC tests (one fan board; FAN_PROFILE=bft|stella checks CAPABILITIES)
-cd test/proto && FAN_PROFILE=bft python3 -m pytest -q test_fan.py
+# Physical CDC tests (one fan board)
+cd test/proto && python3 -m pytest -q test_fan.py
 ```
 
 Tool versions used for the reported results: ESP-IDF v6.0.1 (idf.py),
@@ -75,11 +74,10 @@ and a re-flash afterwards).
    `boot_id` after reconnect (destructive).
 8. **BOOTLOADER / ROM** — with authorization, run
    `test_reboot.py::test_bootloader_ack_then_rom`: ACK then ROM detection
-   (destructive). Recover with `make flash-download PROFILE=<bft|stella>`.
-9. **Safe flashing** — `make flash PROFILE=<bft|stella>` (normal CSV),
-   `make flash-download PROFILE=<bft|stella>` (explicit ROM). See `README.md`.
-   Flashing does not verify device identity or profile/hardware match (D19): the
-   operator selects the correct firmware and profile.
+   (destructive). Recover with `make flash-download`.
+9. **Safe flashing** — `make flash` (normal CSV), `make flash-download` (explicit
+   ROM). See `README.md`. Flashing does not verify device identity or
+   firmware/hardware match (D19): the operator selects the correct firmware.
 
 Only steps 7–9 are destructive and require authorization.
 
@@ -102,36 +100,28 @@ Only steps 7–9 are destructive and require authorization.
 | D13 | standalone operation, no leases | `main.c`, `runtime_setup.c` |
 | D14 | default manual speed 60 | `config.h`, `fan.c` |
 | D15 | optional sensor | `ds18b20_init.c`, `runtime_setup.c` |
-| D16 | build-time hardware profiles | `CMakeLists.txt`, `main/profiles/*` |
-| D17 | profile-owned GPIO assignments | `fan_profile.h`, `config.h` |
-| D18 | profile-defined sensor availability | `fan_profile.h`, `ds18b20_init.c`, `proto_capabilities.c` |
-| D19 | flashing policy — one ESP32, operator selects firmware/profile, no identity check | `scripts/flash.py`, `CLAUDE.md` |
+| D16 | superseded — single fixed hardware config | `config.h` |
+| D17 | superseded — GPIO assignment fixed in `config.h` | `config.h` |
+| D18 | superseded — sensor acquisition always supported, optional at runtime | `config.h`, `ds18b20_init.c`, `proto_capabilities.c` |
+| D19 | flashing policy — one ESP32, operator selects firmware, no identity check | `scripts/flash.py`, `CLAUDE.md` |
 
-## 5. Hardware profiles
+## 5. Hardware configuration (fixed)
 
-One codebase, two build-time profiles (D16). GPIO assignments are profile-owned
-(D17); sensor availability is profile-defined (D18).
+The GPIO assignment is fixed at build — there is no hardware profile selection
+(this supersedes D16/D17/D18).  DS18B20 acquisition is always supported, but the
+physical sensor is optional at runtime.
 
-| Profile | Hardware | fan PWM | relay | button | LED | DS18B20 |
-|---|---|---|---|---|---|---|
-| `bft` | without temperature sensor | 1 | 8 | 3 | 48 | −1 |
-| `stella` | with DS18B20 | 1 | 8 | 3 | 48 | 7 |
+| Function | Constant |
+|---|---|
+| Fan PWM | `FAN_PWM_GPIO` |
+| Fan 12 V relay | `FAN_RELAY_GPIO` |
+| Fan-mode button | `FAN_BUTTON_GPIO` |
+| Status LED | `FAN_LED_GPIO` |
+| DS18B20 1-wire | `FAN_DS18B20_GPIO` |
 
-Build selection is mandatory (a missing/unknown profile is a build error):
-
-```sh
-idf.py -D FAN_PROFILE=bft build
-idf.py -D FAN_PROFILE=stella build
-FAN_PROFILE=stella idf.py build                  # or via the environment
-make build PROFILE=bft                           # Makefile build target
-make flash PROFILE=bft                           # flashing forwards the profile
-make -C test/proto_unit test PROFILE=bft         # host tests, per profile
-```
-
-The only wire difference is the CAPABILITIES `mirror_sensor` flag (`bft` → flags
-`13`, `stella` → flags `15`); identity, catalog, arities and result codes are
-identical. Adding a new board means adding a `profile_<id>.c`, listing its id in
-the top-level `CMakeLists.txt`, and running `test_profile` for it.
+DS18B20 acquisition is always supported and the sensor is **optional at runtime**
+(D15): an absent sensor at boot is not a fault and is re-probed (D10). The
+CAPABILITIES `mirror_sensor` flag is always set (flags `15`).
 
 ## 6. F/A audit resolution matrix
 
@@ -170,3 +160,29 @@ are no longer part of the flashing contract.
    path needs confirmation on real hardware.
 3. Real RESET and BOOTLOADER (destructive), real GPIO/LEDC/RMT failure recovery,
    and autonomous operation without USB/sensor all require the board.
+
+## 8. Recent corrections — traceability and acceptance (F09/F10/F11/F12/F19)
+
+These identifiers belong to the latest audit and are unrelated to any earlier
+findings that reused them.
+
+| Correction | Main implementation | Reference test |
+|---|---|---|
+| F09 — OneWire bus recovery | `ds18b20_init.c`, `ds18b20_read.c` | `test_ds18b20_full` |
+| F10 — sensor capability/presence semantics | `proto_capabilities.c`, `ds18b20.h` | `test_dispatch` |
+| F11 — temperature range validation | `ds18b20_parse.c` | `test_ds18b20` |
+| F12 — temporal isolation | `runtime_loop.c`, `runtime_internal.h` | `test_runtime` |
+| F19 — runtime recovery | `runtime_loop.c`, `main.c` | `test_runtime` |
+
+Status per correction: implementation complete and firmware build verified; the
+reference host suite is green.
+
+**Host-test verified:** F09 initial bus-creation failure, bounded retry and
+recovery; F11 range boundaries, out-of-range rejection and 85 °C acceptance; F10
+constant CAPABILITIES and sensor presence/validity; F12 control/peripheral tick
+separation; F19 task-creation retry and reboot on exhaustion.
+
+**Physical validation (pending):** F12 effective periodicity and behaviour under
+OneWire/RMT timeouts; F09 recovery on a real RMT allocation failure; F19 reboot
+cycle on a permanent creation failure; both FreeRTOS task stack margins under
+load.

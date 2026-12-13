@@ -16,6 +16,11 @@
 /* 12-bit conversion takes up to 750 ms (datasheet). */
 #define DS18B20_CONVERT_TIME_US  750000
 
+/* Normal read interval: refresh the cached temperature every 60 s.  A failed
+ * read retries immediately so the persistent-failure detection (D11) stays fast
+ * instead of being throttled by this interval. */
+#define DS18B20_READ_INTERVAL_US  (60 * 1000000LL)
+
 /* D10: probe a currently-absent sensor every N runtime ticks (5 × 200 ms = 1 s). */
 #define DS18B20_PROBE_INTERVAL_TICKS 5
 
@@ -40,9 +45,15 @@ typedef struct {
     bool ever_valid;            /* a valid reading was obtained at least once */
     bool converting;            /* a conversion is in flight */
     int64_t convert_started_us; /* when the in-flight conversion started */
+    int64_t next_read_us;       /* when the next conversion may start */
     float temperature_c;        /* last cached temperature */
     uint32_t consecutive_failures; /* consecutive failed read cycles */
     uint32_t probe_countdown;   /* ticks until the next absent-sensor probe */
 } Ds18b20Sensor;
 
 extern Ds18b20Sensor ds18b20_sensor;
+
+/* Create the 1-wire bus on FAN_DS18B20_GPIO (F09).  On failure the handle stays
+ * NULL and no resource is retained.  Shared by ds18b20_init() and the
+ * bus-recovery path in ds18b20_update(). */
+esp_err_t ds18b20_bus_create(void);

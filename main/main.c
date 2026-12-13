@@ -1,7 +1,7 @@
 /* Main - main.c
  *
  * Purpose: initialize the runtime subsystems, wire the serial protocol, then
- * start the main loop.
+ * start the runtime tasks.
  */
 #include "esp_log.h"
 #include "runtime.h"
@@ -16,12 +16,10 @@ void app_main(void) {
     bool usb_ready = setup_init();
 
     /* A27: start the essential runtime before declaring the device operational
-     * (and before enabling PROTO01), so the device never answers as operational
-     * while its periodic cycle is not actually running. */
-    if (!setup_runtime_start()) {
-        ESP_LOGE(TAG, "runtime failed to start; device not operational");
-        return;
-    }
+     * (and before enabling PROTO01).  setup_runtime_start() reboots on an
+     * unrecoverable creation failure (F19), so it never returns with the
+     * periodic cycle not running. */
+    setup_runtime_start();
 
 #if CONFIG_TINYUSB_CDC_ENABLED
     if (usb_ready) {

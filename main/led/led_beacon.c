@@ -3,7 +3,7 @@
  * Purpose: beacon animation for the fault state (a persistent sensor failure).
  *
  * Two quick green blinks, then a pause — like a lighthouse — so a fault is
- * obvious at a glance.  Driven from the runtime loop (led_beacon_update), not an
+ * obvious at a glance.  Driven from the peripheral task (led_beacon_update), not an
  * esp_timer callback, so no potentially-blocking RMT transmit happens in a timer
  * callback (A13/A29).
  *

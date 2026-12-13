@@ -3,7 +3,7 @@
  * Purpose: periodic LED state decision — the single public entry point for all
  * LED state changes.
  *
- * Called from the runtime loop every ~200 ms.  Picks the LED state:
+ * Called from the peripheral task every ~200 ms.  Picks the LED state:
  *
  *   1. Manual mode          -> blue (solid) — mode indication is preserved.
  *   2. Persistent sensor failure (a previously-valid sensor stopped reading)

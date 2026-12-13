@@ -1,14 +1,12 @@
 # fan_firmware — top-level convenience Makefile.
 #
-#   make build PROFILE=bft             build the firmware for a profile
-#   make flash PROFILE=bft             handshake → BOOTLOADER → ROM → flash
-#   make flash-download PROFILE=bft    flash a board already in ROM download mode
+#   make build                         build the firmware
+#   make flash                         handshake → BOOTLOADER → ROM → flash
+#   make flash-download                flash a board already in ROM download mode
 #   make enter-flash                   only put the module into ROM download mode
 #
-# `PROFILE` is mandatory for build/flash and is `bft` or `stella` (P02):
-#   bft     — hardware without a temperature sensor
-#   stella  — hardware with the DS18B20 temperature sensor
-# `enter-flash` does not build or install firmware, so it needs no profile.
+# The GPIO assignment is fixed at build in config.h — there is no hardware
+# profile to select.
 #
 # `flash` sends the CSV `7 BOOTLOADER` command over the USB CDC port, waits for
 # the USB-Serial-JTAG (download) port to enumerate, then runs idf.py against it.
@@ -18,28 +16,19 @@
 
 MAKEFLAGS += --no-print-directory
 
-PROFILE ?=
+.PHONY: build flash flash-download enter-flash
 
-.PHONY: build flash flash-download enter-flash require-profile
-
-# Reject an empty or unknown profile before building/flashing.
-require-profile:
-	@case "$(PROFILE)" in \
-	  bft|stella) ;; \
-	  *) echo "error: PROFILE must be 'bft' or 'stella' (got '$(PROFILE)')"; exit 1;; \
-	esac
-
-build: require-profile
+build:
 	@bash -c 'source "$$HOME/.espressif/v6.0.1/esp-idf/export.sh" && \
-	          idf.py -D FAN_PROFILE=$(PROFILE) build'
+	          idf.py build'
 
-flash: require-profile
+flash:
 	@bash -c 'source "$$HOME/.espressif/v6.0.1/esp-idf/export.sh" && \
-	          python3 scripts/flash.py --profile $(PROFILE) $(PORT)'
+	          python3 scripts/flash.py $(PORT)'
 
-flash-download: require-profile
+flash-download:
 	@bash -c 'source "$$HOME/.espressif/v6.0.1/esp-idf/export.sh" && \
-	          python3 scripts/flash.py --profile $(PROFILE) --download $(PORT)'
+	          python3 scripts/flash.py --download $(PORT)'
 
 enter-flash:
 	@bash -c 'source "$$HOME/.espressif/v6.0.1/esp-idf/export.sh" && \

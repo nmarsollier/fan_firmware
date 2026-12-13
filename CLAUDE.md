@@ -26,15 +26,15 @@ Keep this file in a simple format so it can be read and edited quickly.
 
 ## Flashing policy (D19)
 
-**Only one ESP32 is connected during firmware flashing; selecting the correct
-firmware and hardware profile is entirely the operator's responsibility.**  The
+**Only one ESP32 is connected during firmware flashing; installing firmware
+compatible with the hardware is entirely the operator's responsibility.**  The
 flashing tooling must not verify device identity, installed-firmware
-compatibility or profile/hardware match — it only performs the operations needed
+compatibility or firmware/hardware match — it only performs the operations needed
 to flash the connected board (port availability, protocol communication, entering
-and detecting the ROM, and the build/flash results).  This is a general
-architecture rule for the whole ecosystem (MOUNT, FAN, EAF, AMB); here it only
-affects `scripts/flash.py`.  The PROTO01 validation rules are unchanged for
-normal use.
+and detecting the ROM, and the build/flash results).  There is no build-time
+hardware profile selection.  This is a general architecture rule for the whole
+ecosystem (MOUNT, FAN, EAF, AMB); here it only affects `scripts/flash.py`.  The
+PROTO01 validation rules are unchanged for normal use.
 
 ## Documentation
 
@@ -54,16 +54,14 @@ Layers, outside-in:
 Desktop app (Go) (Alpaca/UI) → USB CDC-ACM → Proto → Fan → GPIO (hardware)
 ```
 
-- **config** (`main/config/`) — functional constants shared by all variants.
-- **profiles** (`main/profiles/`) — build-time hardware profile: GPIO assignment
-  and sensor availability (D16/D17/D18).
+- **config** (`main/config/`) — functional constants and the fixed GPIO assignment.
 - **led** (`main/led/`) — the onboard RGB status LED (WS2812 via RMT).
 - **ds18b20** (`main/ds18b20/`) — DS18B20 mirror temperature (1-wire, non-blocking read).
 - **fan** (`main/fan/`) — Noctua PWM + relay + modes (off/auto/manual).
 - **usb_cdc** (`main/usb_cdc/`) — USB CDC-ACM transport (TinyUSB).
 - **proto** (`main/proto/`) — PROTO01 CSV protocol (framing, dispatch, session, idempotency, handlers).
 - **buttons** (`main/buttons/`) — local button (fan mode cycle).
-- **runtime** (`main/runtime/`) — init and main loop.
+- **runtime** (`main/runtime/`) — init and two periodic tasks (control + peripheral).
 
 ## Current state
 
@@ -80,12 +78,34 @@ Implemented and frozen (development audit closed):
   single-USB flashing and quiesce-before-uninstall.
 - `proto` — PROTO01 CSV (`proto=2`, `device_id="fan"`, 8 commands: HANDSHAKE,
   CAPABILITIES, STATE, CONFIG_GET, MODE, SPEED, BOOTLOADER, RESET).
-- `buttons` — one push-to-GND button (GPIO 3): fan mode cycle AUTO → MANUAL → OFF → AUTO.
-- `runtime` — init (fan/button essential; NVS/LED/sensor/USB non-fatal) + 200 ms periodic loop.
+- `buttons` — one push-to-GND button (FAN_BUTTON_GPIO): fan mode cycle AUTO → MANUAL → OFF → AUTO.
+- `runtime` — two tasks (F12): `control` (fan + button, priority 5) and
+  `peripheral` (DS18B20 + LED, priority 4), both on CPU 1 at a 200 ms target
+  period.  Init (fan/button essential; NVS/LED/sensor/USB non-fatal); task
+  creation is retried with a controlled reboot on exhaustion (F19).
 
-The build selects exactly one hardware profile via `FAN_PROFILE` (`bft` = no
-sensor, `stella` = DS18B20 on GPIO 7); business code reads `fan_profile` and
-never branches on the profile name (D16/D17/D18).
+The FreeRTOS tasks (F12):
+
+| Aspect | Control | Peripheral |
+|---|---|---|
+| Core | 1 | 1 |
+| Priority | 5 | 4 |
+| Stack | 4096 bytes | 4096 bytes |
+| Target period | 200 ms | 200 ms |
+| Scheduling | `vTaskDelayUntil()` | `vTaskDelayUntil()` |
+| Responsibilities | fan + button | DS18B20 + LED |
+
+The two tasks isolate the synchronous OneWire/RMT transactions (which may block
+the peripheral task) from the control task's context.  The control task has the
+higher priority.  Shared state is accessed through the existing per-module
+mutexes.  The 200 ms period is a scheduling target, not a measured real-time
+guarantee; effective periodicity and behaviour under faults require physical
+validation.  Peripheral initialisation at boot is not part of this periodic
+isolation.
+
+The GPIO assignment is fixed at build in `config.h` (`FAN_PWM_GPIO`,
+`FAN_RELAY_GPIO`, `FAN_BUTTON_GPIO`, `FAN_LED_GPIO`, `FAN_DS18B20_GPIO`); the
+DS18B20 acquisition is always supported (the sensor is optional at runtime).
 
 The owner-approved decisions are D1–D19 (spec §16). The host tooling lives in
 `scripts/` (flashing) and `test/proto/` (Python tests); firmware host tests are in
@@ -118,6 +138,9 @@ The owner-approved decisions are D1–D19 (spec §16). The host tooling lives in
 - **Language**: C (not C++)
 - **snake_case** for functions and variables
 - **UPPER_CASE** for macros and defines
+- **Constants in docs**: documentation and comments reference a named constant by
+  its name (`FAN_SPEED_MIN`, `FAN_BUTTON_GPIO`), never by its literal value
+  (`1`, `8`).
 - **Headers**: `#pragma once`, includes organized: the module's own first, then framework libraries
 - **Logging**: `ESP_LOGI()`, `ESP_LOGW()`, `ESP_LOGE()` with a static tag per file
 - **Results**: module functions return `bool` success or `esp_err_t`; the protocol

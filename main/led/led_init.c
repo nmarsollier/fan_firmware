@@ -9,9 +9,9 @@
  */
 #include "led_internal.h"
 
+#include "config.h"
 #include "esp_err.h"
 #include "esp_log.h"
-#include "fan_profile.h"
 
 rmt_channel_handle_t led_tx_chan;
 rmt_encoder_handle_t led_encoder;
@@ -21,7 +21,7 @@ static const char *TAG = "LED_INIT";
 
 void led_init(void) {
     rmt_tx_channel_config_t tx_config = {
-        .gpio_num = (gpio_num_t) fan_profile.hardware.led_gpio,
+        .gpio_num = (gpio_num_t) FAN_LED_GPIO,
         .clk_src = RMT_CLK_SRC_DEFAULT,
         .resolution_hz = LED_RMT_RES_HZ,
         .mem_block_symbols = 64,

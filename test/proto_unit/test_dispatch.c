@@ -9,7 +9,6 @@
 #include <string.h>
 
 #include "esp_system.h"
-#include "fan_profile.h"
 #include "proto_internal.h"
 
 static int g_checks = 0;
@@ -443,14 +442,11 @@ static void test_conn_pending_stops_dispatch(void) {
 
 /* ── response count and order ──────────────────────────────────── */
 
-/* Capability flags: rpm, reset, bootloader always; mirror_sensor only when the
- * profile declares a temperature sensor (D18). */
+/* Capability flags: rpm, mirror_sensor, reset, bootloader.  mirror_sensor is a
+ * capability flag (the firmware always supports DS18B20 acquisition), not a
+ * presence report. */
 static int expected_flags(void) {
-    int flags = (1 << 0) | (1 << 2) | (1 << 3);
-    if (fan_profile.hardware.has_temperature_sensor) {
-        flags |= (1 << 1);
-    }
-    return flags;
+    return (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3);
 }
 
 static const char *capabilities_expected(void) {
@@ -502,8 +498,7 @@ static void test_wire_contract(void) {
     }
 }
 
-/* CAPABILITIES has one profile-dependent field (the mirror_sensor flag), so it
- * is asserted semantically rather than with an exact string (D18). */
+/* CAPABILITIES is asserted semantically rather than with an exact string. */
 static void test_capabilities(void) {
     reset_session();
     proto_feed((const uint8_t *) "0,1,2\n", 6); /* handshake */
@@ -513,7 +508,7 @@ static void test_capabilities(void) {
     CHECK((flags & (1 << 0)) != 0);  /* rpm */
     CHECK((flags & (1 << 2)) != 0);  /* reset */
     CHECK((flags & (1 << 3)) != 0);  /* bootloader */
-    CHECK(((flags & (1 << 1)) != 0) == fan_profile.hardware.has_temperature_sensor);
+    CHECK((flags & (1 << 1)) != 0);
 }
 
 int main(void) {

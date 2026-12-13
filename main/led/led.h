@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /*
- * Status LED — the onboard RGB indicator (WS2812 on GPIO 48).
+ * Status LED — the onboard RGB indicator (WS2812 on FAN_LED_GPIO).
  *
  * OFF    — red (solid), the fan is off.
  * AUTO   — green (solid), the fan is in auto mode.
@@ -27,5 +27,5 @@ typedef enum {
 /* Initialise the WS2812 (RMT) driver and start in AUTO (green). */
 void led_init(void);
 
-/* Periodic update, called every ~200 ms from the runtime loop. */
+/* Periodic update, called every ~200 ms from the peripheral task. */
 void led_update(void);

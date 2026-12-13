@@ -1,11 +1,19 @@
 #pragma once
 
 /*
- * FAN hardware configuration — functional constants shared by every board
- * variant.  GPIO assignments are board-specific and live in the build-time
- * hardware profile (main/profiles/fan_profile.h), selected with FAN_PROFILE
- * (D16/D17).
+ * FAN hardware configuration — functional constants and the (fixed) GPIO
+ * assignment.
  */
+
+/* =========================================================================
+ * GPIO assignment (fixed at build).
+ * ========================================================================= */
+
+#define FAN_PWM_GPIO      1     /* Noctua PWM speed input (25 kHz LEDC) */
+#define FAN_RELAY_GPIO    9     /* fan 12 V relay enable */
+#define FAN_BUTTON_GPIO   8     /* fan-mode cycle button (push-to-GND) */
+#define FAN_LED_GPIO      48    /* onboard RGB status LED (WS2812, RMT) */
+#define FAN_DS18B20_GPIO  11    /* 1-wire DS18B20 mirror temperature */
 
 /* Fan controller model identifier — reported in the serial protocol
  * `capabilities`. */

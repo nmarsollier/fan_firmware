@@ -2,12 +2,13 @@
  * Host stubs for the runtime test: the module init functions (fan/buttons/led/
  * ds18b20/usb_cdc/nvs) are stubbed at the hardware-facing boundary so the real
  * setup_init() orchestration (fatal vs non-fatal, USB-readiness) and the real
- * setup_runtime_start() retry logic are exercised.  No hardware.
+ * setup_runtime_start() retry + reboot policy are exercised.  No hardware.
  */
 #include <stdint.h>
 #include <stdbool.h>
 
 #include "esp_err.h"
+#include "esp_system.h"
 #include "nvs_flash.h"
 #include "fan.h"
 #include "buttons.h"
@@ -41,16 +42,27 @@ const char *esp_err_to_name(esp_err_t err) {
     return "ERR";
 }
 
-/* The runtime loop's periodic calls (never run — the task is not started). */
-void ds18b20_update(void) {}
-void fan_update(void) {}
-void buttons_update(void) {}
-void led_update(void) {}
+/* ── runtime-tick call-order recording (F12) ────────────────────── */
+
+int g_tick_order[4] = { -1, -1, -1, -1 };
+int g_tick_index = 0;
+
+static void record_tick(int id) {
+    if (g_tick_index < 4) {
+        g_tick_order[g_tick_index++] = id;
+    }
+}
+
+void fan_update(void)     { record_tick(0); }
+void buttons_update(void) { record_tick(1); }
+void ds18b20_update(void) { record_tick(2); }
+void led_update(void)     { record_tick(3); }
 
 /* ── task creation stub ─────────────────────────────────────────── */
 
 int g_task_create_calls = 0;
 int g_task_create_result = 1;   /* pdPASS */
+int g_task_create_failures = 0; /* transient: fail this many attempts first */
 
 BaseType_t xTaskCreatePinnedToCore(void *fn, const char *name, uint32_t stack,
                                    void *arg, uint32_t prio, TaskHandle_t *handle,
@@ -63,9 +75,30 @@ BaseType_t xTaskCreatePinnedToCore(void *fn, const char *name, uint32_t stack,
     (void) handle;
     (void) core;
     g_task_create_calls++;
+    if (g_task_create_failures > 0) {
+        g_task_create_failures--;
+        return 0;   /* pdFAIL */
+    }
     return g_task_create_result;
 }
 
 void vTaskDelay(TickType_t ticks) {
     (void) ticks;
+}
+
+TickType_t xTaskGetTickCount(void) {
+    return 0;
+}
+
+void vTaskDelayUntil(TickType_t *last_wake, TickType_t period) {
+    (void) last_wake;
+    (void) period;
+}
+
+/* ── reboot policy stub ─────────────────────────────────────────── */
+
+int g_restart_calls = 0;
+
+void esp_restart(void) {
+    g_restart_calls++;
 }

@@ -7,6 +7,7 @@
  * and button are essential; NVS, LED, sensor and USB are non-fatal. */
 bool setup_init(void);
 
-/* Start the runtime loop task.  Retries a bounded number of times on a transient
- * creation failure; returns true once the periodic cycle is running (A27). */
+/* Start the runtime tasks (control + peripheral, F12).  Each task's creation is
+ * retried a bounded number of times; on exhaustion the device reboots (F19).
+ * Returns true once both tasks are running. */
 bool setup_runtime_start(void);

@@ -1,13 +1,14 @@
 /* Ds18b20 — ds18b20_read.c
  *
- * Purpose: read the mirror temperature without stalling the runtime loop.
+ * Purpose: read the mirror temperature in a non-blocking state machine.
  *
- * The DS18B20 converts in ~750 ms.  Instead of blocking, ds18b20_update()
- * starts a conversion on one tick and reads the scratchpad on a later tick once
- * the conversion has finished.  The temperature is validated with the scratchpad
- * CRC-8 and cached.  The sensor is optional: an absent sensor is re-probed at a
- * bounded interval (D10), and a sensor that stops reading is tracked as a
- * persistent failure (D11) and eventually re-acquired.
+ * The DS18B20 converts in ~750 ms.  ds18b20_update() starts a conversion on one
+ * tick and reads the scratchpad on a later tick once the conversion has finished,
+ * so the conversion wait never blocks.  The 1-wire transactions themselves
+ * (reset, write, read) are synchronous with bounded timeouts.  The temperature is
+ * validated with the scratchpad CRC-8 and cached.  The sensor is optional: an
+ * absent sensor is re-probed at a bounded interval (D10), and a sensor that stops
+ * reading is tracked as a persistent failure (D11) and eventually re-acquired.
  */
 #include "ds18b20_internal.h"
 #include "ds18b20_parse.h"
@@ -76,7 +77,9 @@ void ds18b20_get_state(Ds18b20State *out) {
     ds18b20_unlock();
 }
 
-/* Start a conversion (reset + skip-rom + convert). Non-blocking. */
+/* Start a conversion (reset + skip-rom + convert).  The reset and write are
+ * synchronous 1-wire transactions with bounded timeouts; the conversion itself
+ * completes asynchronously and is awaited on a later tick. */
 static esp_err_t start_conversion(void) {
     esp_err_t err = onewire_bus_reset(ds18b20_sensor.bus);
     if (err != ESP_OK) {
@@ -131,10 +134,20 @@ static void note_failure(void) {
 }
 
 void ds18b20_update(void) {
-    /* A21: if the 1-wire bus could not be created, there is no sensor and we
-     * must never touch a NULL bus. */
+    /* F09: if the bus could not be created, retry at a bounded interval.  A
+     * permanent failure stays cheap (one quick alloc attempt every ~1 s) and
+     * never disturbs the fan. */
     if (ds18b20_sensor.bus == NULL) {
-        return;
+        if (ds18b20_sensor.probe_countdown > 0) {
+            ds18b20_sensor.probe_countdown--;
+            return;
+        }
+        ds18b20_sensor.probe_countdown = DS18B20_PROBE_INTERVAL_TICKS;
+        if (ds18b20_bus_create() != ESP_OK) {
+            return;
+        }
+        /* Bus created; probe for a sensor immediately (fall through). */
+        ds18b20_sensor.probe_countdown = 0;
     }
 
     /* A currently-absent sensor is re-probed at a bounded interval (D10). */
@@ -158,10 +171,16 @@ void ds18b20_update(void) {
     }
 
     if (!ds18b20_sensor.converting) {
+        /* Throttle the normal read cadence to DS18B20_READ_INTERVAL_US; a failed
+         * read resets next_read_us to "now" so recovery stays immediate. */
+        if (esp_timer_get_time() < ds18b20_sensor.next_read_us) {
+            return;
+        }
         if (start_conversion() != ESP_OK) {
             /* Sensor went away mid-run; count the failure and re-acquire. */
             ds18b20_lock();
             note_failure();
+            ds18b20_sensor.next_read_us = esp_timer_get_time();
             ds18b20_unlock();
             return;
         }
@@ -184,8 +203,10 @@ void ds18b20_update(void) {
         ds18b20_sensor.valid = true;
         ds18b20_sensor.ever_valid = true;
         ds18b20_sensor.consecutive_failures = 0;
+        ds18b20_sensor.next_read_us = esp_timer_get_time() + DS18B20_READ_INTERVAL_US;
     } else {
         note_failure();
+        ds18b20_sensor.next_read_us = esp_timer_get_time();
     }
     ds18b20_sensor.converting = false;
     ds18b20_unlock();
